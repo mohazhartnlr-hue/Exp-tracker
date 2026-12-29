@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>My Expenses — Dashboard</title>
+  <meta name="description" content="Track your INR expenses and income, manage monthly budgets, view daily safe-to-spend allowance, and analyze spending offline." />
+  <meta name="theme-color" content="#0B0E14" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <script src="./js/theme.js"></script>
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Desktop Sidebar -->
+    <aside class="sidebar" aria-label="App navigation">
+      <a href="./index.html" class="brand sidebar-brand" title="Back to Welcome page">
+        <span class="brand-mark" aria-hidden="true">₹</span>
+        <span>My Expenses</span>
+      </a>
+
+      <button type="button" class="btn btn-primary sidebar-add" id="sidebarAddBtn">
+        <span data-icon="plus" data-size="18"></span>
+        Add Entry
+      </button>
+
+      <nav class="sidebar-nav">
+        <button type="button" class="nav-item active" data-view="overview">
+          <span data-icon="grid" data-size="18"></span>
+          <span>Overview</span>
+        </button>
+        <button type="button" class="nav-item" data-view="history">
+          <span data-icon="list" data-size="18"></span>
+          <span>Transactions</span>
+        </button>
+        <button type="button" class="nav-item" data-view="insights">
+          <span data-icon="chart" data-size="18"></span>
+          <span>Insights</span>
+        </button>
+        <button type="button" class="nav-item" data-view="budget">
+          <span data-icon="target" data-size="18"></span>
+          <span>Budget</span>
+        </button>
+        <button type="button" class="nav-item" data-view="settings">
+          <span data-icon="sliders" data-size="18"></span>
+          <span>Categories &amp; Data</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-row">
+          <span>Appearance</span>
+          <button type="button" class="icon-btn ghost" id="sidebarThemeBtn" aria-label="Toggle light or dark mode" title="Toggle theme"></button>
+        </div>
+        <a href="./index.html" class="nav-item" style="font-size:0.86rem;">
+          <span data-icon="home" data-size="16"></span>
+          <span>Home Website</span>
+        </a>
+        <div class="sidebar-row" style="font-size:0.76rem;">
+          <span id="sidebarOfflineStatus">Saved on this device</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="app-main">
+      <!-- Top Bar -->
+      <header class="app-topbar">
+        <div class="page-title-block">
+          <a href="./index.html" class="brand mobile-brand" style="margin-bottom:6px;font-size:0.98rem;">
+            <span class="brand-mark" style="width:28px;height:28px;font-size:0.98rem;border-radius:8px;" aria-hidden="true">₹</span>
+            <span>My Expenses</span>
+          </a>
+          <h1 id="pageTitle">Overview</h1>
+          <p id="pageSubtitle">Your monthly spending at a glance</p>
+        </div>
+
+        <div class="topbar-controls">
+          <span class="offline-chip hidden" id="offlineChip">
+            <span data-icon="wifiOff" data-size="13"></span>
+            Offline
+          </span>
+          <div class="month-picker" id="monthPicker" aria-label="Select month">
+            <button type="button" class="icon-btn ghost" id="prevMonthBtn" aria-label="Previous month" style="width:32px;height:32px;">
+              <span data-icon="chevronLeft" data-size="16"></span>
+            </button>
+            <button type="button" class="month-picker-label" id="monthLabelBtn" title="Jump to current month"></button>
+            <button type="button" class="icon-btn ghost" id="nextMonthBtn" aria-label="Next month" style="width:32px;height:32px;">
+              <span data-icon="chevronRight" data-size="16"></span>
+            </button>
+          </div>
+          <button type="button" class="icon-btn mobile-only" id="mobileThemeBtn" aria-label="Toggle theme"></button>
+          <button type="button" class="btn btn-primary btn-sm hidden" id="topbarInstallBtn">
+            <span data-icon="smartphone" data-size="15"></span>
+            Install
+          </button>
+        </div>
+      </header>
+
+      <!-- ================= VIEW: OVERVIEW ================= -->
+      <section class="view active" id="view-overview" aria-label="Overview">
+        <div id="overviewBannerHost"></div>
+
+        <div class="kpi-grid">
+          <article class="card kpi-card">
+            <div class="kpi-top">
+              <span>Remaining Balance</span>
+              <span class="kpi-badge accent"><span data-icon="wallet" data-size="16"></span></span>
+            </div>
+            <div class="kpi-value tabular" id="kpiBalance">₹0</div>
+            <div class="kpi-meta" id="kpiBalanceMeta">All-time net savings</div>
+          </article>
+
+          <article class="card kpi-card">
+            <div class="kpi-top">
+              <span>Spent This Month</span>
+              <span class="kpi-badge expense"><span data-icon="arrowUpRight" data-size="16"></span></span>
+            </div>
+            <div class="kpi-value tabular" id="kpiSpent">₹0</div>
+            <div class="kpi-meta" id="kpiSpentMeta">0 expenses logged</div>
+          </article>
+
+          <article class="card kpi-card">
+            <div class="kpi-top">
+              <span>Income This Month</span>
+              <span class="kpi-badge accent"><span data-icon="arrowDownLeft" data-size="16"></span></span>
+            </div>
+            <div class="kpi-value tabular" id="kpiIncome">₹0</div>
+            <div class="kpi-meta" id="kpiIncomeMeta">Month net: ₹0</div>
+          </article>
+
+          <article class="card kpi-card">
+            <div class="kpi-top">
+              <span>Daily Safe-to-Spend</span>
+              <span class="kpi-badge info"><span data-icon="target" data-size="16"></span></span>
+            </div>
+            <div class="kpi-value tabular" id="kpiSafe">—</div>
+            <div class="kpi-meta" id="kpiSafeMeta">Set a monthly budget to unlock</div>
+          </article>
+        </div>
+
+        <!-- Monthly Budget Strip -->
+        <article class="card budget-strip" id="overviewBudgetStrip">
+          <div class="budget-strip-head">
+            <div>
+              <h2 class="card-title">Monthly Budget Meter</h2>
+              <p class="card-sub" id="budgetStripSub">Keep track of how fast your budget is moving</p>
+            </div>
+            <div class="budget-strip-figures tabular" id="budgetStripFigures"></div>
+          </div>
+          <div class="progress-track" aria-label="Monthly budget usage">
+            <div class="progress-fill" id="budgetProgressFill" style="width:0%"></div>
+            <div class="progress-marker hidden" id="budgetPaceMarker" title="Month time elapsed"></div>
+          </div>
+          <div class="budget-strip-foot">
+            <span id="budgetStripLeft">—</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="budgetStripEditBtn">Set Budget</button>
+          </div>
+        </article>
+
+        <!-- Charts Row -->
+        <div class="charts-grid">
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Where Your Money Goes</h2>
+                <p class="card-sub">Tap a category to filter transactions</p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" data-goto="insights">Insights</button>
+            </div>
+            <div class="chart-host" id="overviewDonut"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Daily Spending</h2>
+                <p class="card-sub">Bars turn red above daily average limit</p>
+              </div>
+            </div>
+            <div class="chart-host" id="overviewDailyChart"></div>
+          </article>
+        </div>
+
+        <!-- Recent Transactions -->
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Recent Transactions</h2>
+              <p class="card-sub" id="recentSub">Latest entries for the selected month</p>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-ghost btn-sm" data-goto="history">View all</button>
+              <button type="button" class="btn btn-primary btn-sm" id="overviewAddBtn">
+                <span data-icon="plus" data-size="15"></span> Add
+              </button>
+            </div>
+          </div>
+          <div id="recentTxHost"></div>
+        </article>
+      </section>
+
+      <!-- ================= VIEW: TRANSACTIONS ================= -->
+      <section class="view" id="view-history" aria-label="Transactions">
+        <article class="card">
+          <div class="filter-bar">
+            <div class="search-wrap">
+              <span data-icon="search" data-size="16"></span>
+              <input type="search" class="input" id="filterSearch" placeholder="Search title, note, tag, amount…" aria-label="Search transactions" />
+            </div>
+            <select class="select" id="filterType" aria-label="Filter by type">
+              <option value="all">All Types</option>
+              <option value="expense">Expenses only</option>
+              <option value="income">Income only</option>
+            </select>
+            <select class="select" id="filterCategory" aria-label="Filter by category">
+              <option value="all">All Categories</option>
+            </select>
+            <select class="select" id="filterScope" aria-label="Filter date range">
+              <option value="month">Selected Month</option>
+              <option value="last30">Last 30 Days</option>
+              <option value="all">All Time</option>
+              <option value="custom">Custom Range</option>
+            </select>
+            <select class="select" id="filterSort" aria-label="Sort transactions">
+              <option value="newest">Newest First</option>
+              <option value="oldest">Oldest First</option>
+              <option value="highest">Highest Amount</option>
+              <option value="lowest">Lowest Amount</option>
+            </select>
+          </div>
+
+          <div class="range-row hidden" id="customRangeRow">
+            <label>From <input type="date" class="input" id="filterFrom" style="width:auto;display:inline-block;" /></label>
+            <label>To <input type="date" class="input" id="filterTo" style="width:auto;display:inline-block;" /></label>
+          </div>
+
+          <div class="range-row" id="tagFilterRow">
+            <span style="display:inline-flex;align-items:center;gap:6px;color:var(--text-muted);">
+              <span data-icon="tag" data-size="14"></span> Tag:
+            </span>
+            <select class="select" id="filterTag" style="width:auto;min-width:140px;padding:7px 10px;font-size:0.84rem;" aria-label="Filter by tag">
+              <option value="all">Any tag</option>
+            </select>
+            <button type="button" class="btn btn-ghost btn-sm" id="clearFiltersBtn">Reset filters</button>
+            <div style="flex:1"></div>
+            <button type="button" class="btn btn-secondary btn-sm" id="historyExportCsvBtn">
+              <span data-icon="download" data-size="15"></span> Export CSV
+            </button>
+          </div>
+
+          <div class="filter-summary" id="filterSummary"></div>
+          <div id="historyListHost"></div>
+        </article>
+      </section>
+
+      <!-- ================= VIEW: INSIGHTS ================= -->
+      <section class="view" id="view-insights" aria-label="Insights">
+        <div class="insights-grid" id="insightsCardsHost"></div>
+
+        <div class="charts-grid">
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Last 6 Months: Income vs. Expense</h2>
+                <p class="card-sub">Compare cash coming in against spending</p>
+              </div>
+            </div>
+            <div class="chart-host" id="sixMonthChart"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Category Breakdown</h2>
+                <p class="card-sub">Click any row to inspect those entries</p>
+              </div>
+            </div>
+            <div id="insightsBreakdownHost"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ================= VIEW: BUDGET ================= -->
+      <section class="view" id="view-budget" aria-label="Budget">
+        <div class="budget-grid">
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Monthly Budget Limit</h2>
+                <p class="card-sub">Controls your overspending warnings and daily safe-to-spend</p>
+              </div>
+            </div>
+
+            <form id="defaultBudgetForm">
+              <div class="field">
+                <label for="defaultBudgetInput">Default Monthly Budget (every month)</label>
+                <div class="amount-input-wrap">
+                  <span class="amount-prefix">₹</span>
+                  <input type="number" id="defaultBudgetInput" class="input amount-input-lg" inputmode="decimal" min="0" step="1" placeholder="e.g. 20000" />
+                </div>
+                <span class="field-hint">Enter 0 to turn off monthly budget tracking.</span>
+              </div>
+              <button type="submit" class="btn btn-primary">Save Default Budget</button>
+            </form>
+
+            <hr style="border:none;border-top:1px solid var(--border-subtle);margin:22px 0;" />
+
+            <form id="overrideBudgetForm">
+              <div class="field">
+                <label for="overrideBudgetInput">Custom Limit for <span id="overrideMonthName">this month</span> (optional)</label>
+                <div class="amount-input-wrap">
+                  <span class="amount-prefix">₹</span>
+                  <input type="number" id="overrideBudgetInput" class="input" inputmode="decimal" min="0" step="1" placeholder="Leave blank to use default" />
+                </div>
+                <span class="field-hint">Handy for festival, travel, or exam months.</span>
+              </div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                <button type="submit" class="btn btn-secondary">Apply Month Limit</button>
+                <button type="button" class="btn btn-ghost hidden" id="clearOverrideBtn">Revert to Default</button>
+              </div>
+            </form>
+          </article>
+
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Safe-to-Spend Calculator</h2>
+                <p class="card-sub" id="calcSub">Live numbers for the selected month</p>
+              </div>
+            </div>
+            <div id="budgetCalcHost"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ================= VIEW: CATEGORIES & DATA ================= -->
+      <section class="view" id="view-settings" aria-label="Categories and Data">
+        <div class="settings-grid">
+          <!-- Custom Categories -->
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">Categories</h2>
+                <p class="card-sub">Create custom categories for expenses or income</p>
+              </div>
+            </div>
+
+            <div class="segmented" role="tablist" aria-label="Category type">
+              <button type="button" class="seg-btn active" id="catTabExpense" data-cattype="expense">Expense</button>
+              <button type="button" class="seg-btn" id="catTabIncome" data-cattype="income">Income</button>
+            </div>
+
+            <div class="cat-list" id="catListHost"></div>
+
+            <hr style="border:none;border-top:1px solid var(--border-subtle);margin:16px 0;" />
+
+            <form id="newCategoryForm">
+              <h3 class="card-title" style="margin-bottom:12px;">Add Custom Category</h3>
+              <div class="field">
+                <label for="newCatName">Category Name</label>
+                <input type="text" id="newCatName" class="input" maxlength="32" placeholder="e.g. Chai & Snacks, Subscriptions, Gym" required />
+              </div>
+              <div class="field">
+                <label>Color</label>
+                <div class="color-swatches" id="catColorPicker"></div>
+              </div>
+              <div class="field">
+                <label>Icon</label>
+                <div class="icon-choices" id="catIconPicker"></div>
+              </div>
+              <p class="form-error hidden" id="catFormError"></p>
+              <button type="submit" class="btn btn-primary" style="margin-top:6px;">
+                <span data-icon="plus" data-size="16"></span> Add Category
+              </button>
+            </form>
+          </article>
+
+          <!-- Data, Export & Preferences -->
+          <div style="display:flex;flex-direction:column;gap:16px;">
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Preferences</h2>
+                  <p class="card-sub">Customize how My Expenses looks</p>
+                </div>
+              </div>
+              <div class="data-action-list">
+                <div class="data-action-row">
+                  <div>
+                    <h4>Dark Mode</h4>
+                    <p>Switch between sleek dark and clean light themes</p>
+                  </div>
+                  <label class="toggle-switch">
+                    <input type="checkbox" id="prefDarkToggle" aria-label="Toggle dark mode" />
+                    <span class="toggle-slider"></span>
+                  </label>
+                </div>
+                <div class="data-action-row">
+                  <div>
+                    <h4>Always Show Paise (.00)</h4>
+                    <p>Preview: <span class="tabular" id="currencyPreview">₹1,24,500</span></p>
+                  </div>
+                  <label class="toggle-switch">
+                    <input type="checkbox" id="prefDecimalsToggle" aria-label="Always show decimals" />
+                    <span class="toggle-slider"></span>
+                  </label>
+                </div>
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Export &amp; Backup</h2>
+                  <p class="card-sub" id="dataCountSub">0 transactions stored locally</p>
+                </div>
+              </div>
+              <div class="data-action-list">
+                <div class="data-action-row">
+                  <div>
+                    <h4>Export Month (CSV)</h4>
+                    <p>Open selected month in Excel or Google Sheets</p>
+                  </div>
+                  <button type="button" class="btn btn-secondary btn-sm" id="exportMonthCsvBtn">CSV</button>
+                </div>
+                <div class="data-action-row">
+                  <div>
+                    <h4>Export All (CSV)</h4>
+                    <p>Complete spreadsheet of all saved entries</p>
+                  </div>
+                  <button type="button" class="btn btn-secondary btn-sm" id="exportAllCsvBtn">CSV</button>
+                </div>
+                <div class="data-action-row">
+                  <div>
+                    <h4>Full Backup (JSON)</h4>
+                    <p>Includes budgets, custom categories &amp; entries</p>
+                  </div>
+                  <button type="button" class="btn btn-primary btn-sm" id="exportJsonBtn">Backup</button>
+                </div>
+                <div class="data-action-row">
+                  <div>
+                    <h4>Restore Backup (JSON)</h4>
+                    <p>Merge or replace from a saved backup file</p>
+                  </div>
+                  <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+                    Import
+                    <input type="file" id="importJsonInput" accept=".json,application/json" class="hidden" />
+                  </label>
+                </div>
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Phone App &amp; APK</h2>
+                  <p class="card-sub">Keep My Expenses on your home screen</p>
+                </div>
+              </div>
+              <p style="font-size:0.85rem;color:var(--text-secondary);margin-bottom:12px;">
+                In Chrome on Android, open the <strong>⋮</strong> menu and tap <strong>Install app</strong> (or <strong>Add to Home screen</strong>). It works offline without Google Play. When you're ready for a standalone <code>.apk</code> file later, you can wrap this same folder using PWABuilder or Capacitor.
+              </p>
+              <button type="button" class="btn btn-primary btn-sm hidden" id="settingsInstallBtn">
+                <span data-icon="smartphone" data-size="15"></span> Install App Now
+              </button>
+            </article>
+
+            <article class="card" style="border-color:rgba(244,63,94,0.28);">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title" style="color:var(--expense);">Danger Zone</h2>
+                  <p class="card-sub">Permanently wipe local data from this browser/device</p>
+                </div>
+              </div>
+              <button type="button" class="btn btn-danger btn-sm" id="openClearDataBtn">
+                <span data-icon="trash" data-size="15"></span> Clear All Data
+              </button>
+            </article>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Mobile Floating Add Button -->
+  <button type="button" class="fab-add" id="mobileFabAdd" aria-label="Add expense or income">
+    <span data-icon="plus" data-size="24"></span>
+  </button>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="mobile-bottom-nav" aria-label="Mobile navigation">
+    <button type="button" class="mb-item active" data-view="overview">
+      <span data-icon="grid" data-size="20"></span>
+      <span>Overview</span>
+    </button>
+    <button type="button" class="mb-item" data-view="history">
+      <span data-icon="list" data-size="20"></span>
+      <span>History</span>
+    </button>
+    <button type="button" class="mb-item" data-view="insights">
+      <span data-icon="chart" data-size="20"></span>
+      <span>Insights</span>
+    </button>
+    <button type="button" class="mb-item" data-view="budget">
+      <span data-icon="target" data-size="20"></span>
+      <span>Budget</span>
+    </button>
+    <button type="button" class="mb-item" data-view="settings">
+      <span data-icon="sliders" data-size="20"></span>
+      <span>Settings</span>
+    </button>
+  </nav>
+
+  <!-- Add / Edit Transaction Modal -->
+  <dialog class="modal" id="txModal" aria-labelledby="txModalTitle">
+    <div class="modal-header">
+      <h2 id="txModalTitle">Add Entry</h2>
+      <button type="button" class="icon-btn ghost" data-close-modal="txModal" aria-label="Close">
+        <span data-icon="x" data-size="18"></span>
+      </button>
+    </div>
+    <form id="txForm">
+      <div class="modal-body">
+        <div class="segmented">
+          <button type="button" class="seg-btn active expense" id="txTypeExpense" data-txtype="expense">Expense</button>
+          <button type="button" class="seg-btn income" id="txTypeIncome" data-txtype="income">Income</button>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="txAmount">Amount (₹)</label>
+            <div class="amount-input-wrap">
+              <span class="amount-prefix">₹</span>
+              <input type="number" id="txAmount" class="input amount-input-lg" inputmode="decimal" step="0.01" min="0.01" placeholder="0" required />
+            </div>
+          </div>
+          <div class="field">
+            <label for="txDate">Date</label>
+            <input type="date" id="txDate" class="input" style="height:56px;" required />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="txTitle">Description</label>
+          <input type="text" id="txTitle" class="input" maxlength="80" placeholder="e.g. Lunch, Petrol, Electricity bill" />
+        </div>
+
+        <div class="field">
+          <label>Category</label>
+          <div class="cat-chip-grid" id="txCatChips"></div>
+        </div>
+
+        <div class="field">
+          <label for="txTags">Tags (optional, comma separated)</label>
+          <input type="text" id="txTags" class="input" placeholder="e.g. upi, work, weekend" />
+        </div>
+
+        <div class="field" style="margin-bottom:4px;">
+          <label for="txNote">Note (optional)</label>
+          <textarea id="txNote" class="textarea" rows="2" maxlength="240" placeholder="Any detail you want to remember…"></textarea>
+        </div>
+
+        <p class="form-error hidden" id="txFormError"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-danger btn-sm hidden" id="txModalDeleteBtn" style="margin-right:auto;">
+          <span data-icon="trash" data-size="14"></span> Delete
+        </button>
+        <button type="button" class="btn btn-ghost" data-close-modal="txModal">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="txSubmitBtn">Save Entry</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Import Backup Modal -->
+  <dialog class="modal" id="importModal" aria-labelledby="importModalTitle">
+    <div class="modal-header">
+      <h2 id="importModalTitle">Restore Backup</h2>
+      <button type="button" class="icon-btn ghost" data-close-modal="importModal" aria-label="Close">
+        <span data-icon="x" data-size="18"></span>
+      </button>
+    </div>
+    <div class="modal-body">
+      <p id="importSummaryText" style="margin-bottom:14px;color:var(--text-secondary);font-size:0.92rem;"></p>
+      <div class="segmented">
+        <button type="button" class="seg-btn active" id="importModeMerge">Merge with existing</button>
+        <button type="button" class="seg-btn" id="importModeReplace">Replace everything</button>
+      </div>
+      <p class="field-hint" id="importModeHint">Adds new entries and categories without deleting what you already have.</p>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-ghost" data-close-modal="importModal">Cancel</button>
+      <button type="button" class="btn btn-primary" id="confirmImportBtn">Import Data</button>
+    </div>
+  </dialog>
+
+  <!-- Clear All Data Confirmation Modal -->
+  <dialog class="modal" id="clearDataModal" aria-labelledby="clearDataTitle">
+    <div class="modal-header">
+      <h2 id="clearDataTitle" style="color:var(--expense);">Clear All Data?</h2>
+      <button type="button" class="icon-btn ghost" data-close-modal="clearDataModal" aria-label="Close">
+        <span data-icon="x" data-size="18"></span>
+      </button>
+    </div>
+    <form id="clearDataForm">
+      <div class="modal-body">
+        <p style="font-size:0.92rem;color:var(--text-secondary);margin-bottom:14px;">
+          This will permanently erase every transaction, monthly budget, and custom category saved on this device. Export a JSON backup first if you might need them later.
+        </p>
+        <div class="field" style="margin-bottom:0;">
+          <label for="clearConfirmInput">Type <strong>DELETE</strong> to confirm</label>
+          <input type="text" id="clearConfirmInput" class="input" autocomplete="off" placeholder="DELETE" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close-modal="clearDataModal">Cancel</button>
+        <button type="submit" class="btn btn-danger" id="confirmClearBtn" disabled>Erase Everything</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Toast Stack -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script src="./js/icons.js"></script>
+  <script src="./js/store.js"></script>
+  <script src="./js/charts.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
