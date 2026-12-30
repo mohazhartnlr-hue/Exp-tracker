@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>My Expenses — Dashboard</title>
-  <meta name="description" content="Track your INR expenses and income, manage monthly budgets, view daily safe-to-spend allowance, and analyze spending offline." />
+  <meta name="description" content="Track your INR expenses and income across multiple banks and payment methods, manage monthly budgets, Udhar, and printable PDF reports offline." />
   <meta name="theme-color" content="#0B0E14" />
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
@@ -35,6 +35,10 @@
           <span data-icon="list" data-size="18"></span>
           <span>Transactions</span>
         </button>
+        <button type="button" class="nav-item" data-view="udhar">
+          <span data-icon="users" data-size="18"></span>
+          <span>Udhar</span>
+        </button>
         <button type="button" class="nav-item" data-view="insights">
           <span data-icon="chart" data-size="18"></span>
           <span>Insights</span>
@@ -45,7 +49,7 @@
         </button>
         <button type="button" class="nav-item" data-view="settings">
           <span data-icon="sliders" data-size="18"></span>
-          <span>Categories &amp; Data</span>
+          <span>Accounts &amp; Data</span>
         </button>
       </nav>
 
@@ -82,6 +86,14 @@
             <span data-icon="wifiOff" data-size="13"></span>
             Offline
           </span>
+
+          <!-- Multi-Bank / Account Switcher -->
+          <div class="account-switcher" title="Switch bank or account view">
+            <span data-icon="bank" data-size="15"></span>
+            <select id="accountSwitcher" aria-label="Switch account"></select>
+          </div>
+
+          <!-- Month Switcher -->
           <div class="month-picker" id="monthPicker" aria-label="Select month">
             <button type="button" class="icon-btn ghost" id="prevMonthBtn" aria-label="Previous month" style="width:32px;height:32px;">
               <span data-icon="chevronLeft" data-size="16"></span>
@@ -91,6 +103,12 @@
               <span data-icon="chevronRight" data-size="16"></span>
             </button>
           </div>
+
+          <!-- One-Click Printable Monthly PDF Summary -->
+          <button type="button" class="icon-btn" id="topbarPrintBtn" aria-label="Print or save monthly PDF summary" title="Monthly PDF Summary">
+            <span data-icon="printer" data-size="17"></span>
+          </button>
+
           <button type="button" class="icon-btn mobile-only" id="mobileThemeBtn" aria-label="Toggle theme"></button>
           <button type="button" class="btn btn-primary btn-sm hidden" id="topbarInstallBtn">
             <span data-icon="smartphone" data-size="15"></span>
@@ -103,10 +121,13 @@
       <section class="view active" id="view-overview" aria-label="Overview">
         <div id="overviewBannerHost"></div>
 
+        <!-- Multiple Accounts Balance Strip -->
+        <div class="accounts-strip" id="overviewAccountsStrip" aria-label="Account balances"></div>
+
         <div class="kpi-grid">
           <article class="card kpi-card">
             <div class="kpi-top">
-              <span>Remaining Balance</span>
+              <span id="kpiBalanceLabel">Remaining Balance</span>
               <span class="kpi-badge accent"><span data-icon="wallet" data-size="16"></span></span>
             </div>
             <div class="kpi-value tabular" id="kpiBalance">₹0</div>
@@ -218,17 +239,14 @@
             <select class="select" id="filterCategory" aria-label="Filter by category">
               <option value="all">All Categories</option>
             </select>
+            <select class="select" id="filterMethod" aria-label="Filter by payment method">
+              <option value="all">All Methods</option>
+            </select>
             <select class="select" id="filterScope" aria-label="Filter date range">
               <option value="month">Selected Month</option>
               <option value="last30">Last 30 Days</option>
               <option value="all">All Time</option>
               <option value="custom">Custom Range</option>
-            </select>
-            <select class="select" id="filterSort" aria-label="Sort transactions">
-              <option value="newest">Newest First</option>
-              <option value="oldest">Oldest First</option>
-              <option value="highest">Highest Amount</option>
-              <option value="lowest">Lowest Amount</option>
             </select>
           </div>
 
@@ -238,21 +256,95 @@
           </div>
 
           <div class="range-row" id="tagFilterRow">
+            <select class="select" id="filterSort" style="width:auto;min-width:140px;padding:7px 10px;font-size:0.84rem;" aria-label="Sort transactions">
+              <option value="newest">Newest First</option>
+              <option value="oldest">Oldest First</option>
+              <option value="highest">Highest Amount</option>
+              <option value="lowest">Lowest Amount</option>
+            </select>
             <span style="display:inline-flex;align-items:center;gap:6px;color:var(--text-muted);">
-              <span data-icon="tag" data-size="14"></span> Tag:
+              <span data-icon="tag" data-size="14"></span>
             </span>
-            <select class="select" id="filterTag" style="width:auto;min-width:140px;padding:7px 10px;font-size:0.84rem;" aria-label="Filter by tag">
+            <select class="select" id="filterTag" style="width:auto;min-width:130px;padding:7px 10px;font-size:0.84rem;" aria-label="Filter by tag">
               <option value="all">Any tag</option>
             </select>
             <button type="button" class="btn btn-ghost btn-sm" id="clearFiltersBtn">Reset filters</button>
             <div style="flex:1"></div>
+            <button type="button" class="btn btn-secondary btn-sm" id="historyPdfBtn">
+              <span data-icon="printer" data-size="15"></span> PDF Report
+            </button>
             <button type="button" class="btn btn-secondary btn-sm" id="historyExportCsvBtn">
-              <span data-icon="download" data-size="15"></span> Export CSV
+              <span data-icon="download" data-size="15"></span> CSV
             </button>
           </div>
 
           <div class="filter-summary" id="filterSummary"></div>
           <div id="historyListHost"></div>
+        </article>
+      </section>
+
+      <!-- ================= VIEW: UDHAR (LEND & BORROW) ================= -->
+      <section class="view" id="view-udhar" aria-label="Lend and Borrow Udhar tracker">
+        <div class="status-banner info" style="margin-bottom:16px;">
+          <div class="status-banner-content">
+            <span data-icon="shield" data-size="18"></span>
+            <span>Kept separate from your spending charts and monthly budget so friends' money never distorts your real expenses.</span>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="udharAddBtn">
+            <span data-icon="plus" data-size="15"></span> Add Udhar
+          </button>
+        </div>
+
+        <div class="udhar-kpi-grid">
+          <article class="card kpi-card">
+            <div class="kpi-top">
+              <span>To Receive (Lent)</span>
+              <span class="kpi-badge accent"><span data-icon="arrowDownLeft" data-size="16"></span></span>
+            </div>
+            <div class="kpi-value tabular positive" id="udharReceiveKpi">₹0</div>
+            <div class="kpi-meta" id="udharReceiveMeta">Friends owe you</div>
+          </article>
+
+          <article class="card kpi-card">
+            <div class="kpi-top">
+              <span>To Pay (Borrowed)</span>
+              <span class="kpi-badge expense"><span data-icon="arrowUpRight" data-size="16"></span></span>
+            </div>
+            <div class="kpi-value tabular negative" id="udharPayKpi">₹0</div>
+            <div class="kpi-meta" id="udharPayMeta">You owe others</div>
+          </article>
+
+          <article class="card kpi-card">
+            <div class="kpi-top">
+              <span>Net Udhar Position</span>
+              <span class="kpi-badge info"><span data-icon="users" data-size="16"></span></span>
+            </div>
+            <div class="kpi-value tabular" id="udharNetKpi">₹0</div>
+            <div class="kpi-meta" id="udharNetMeta">0 pending · 0 settled</div>
+          </article>
+        </div>
+
+        <article class="card">
+          <div class="filter-bar" style="grid-template-columns:minmax(180px,1.5fr) repeat(2,minmax(130px,0.8fr)) auto;">
+            <div class="search-wrap">
+              <span data-icon="search" data-size="16"></span>
+              <input type="search" class="input" id="udharSearch" placeholder="Search person or note…" aria-label="Search Udhar entries" />
+            </div>
+            <select class="select" id="udharKindFilter" aria-label="Filter lent or borrowed">
+              <option value="all">Lent &amp; Borrowed</option>
+              <option value="lent">Lent (To Receive)</option>
+              <option value="borrowed">Borrowed (To Pay)</option>
+            </select>
+            <select class="select" id="udharStatusFilter" aria-label="Filter status">
+              <option value="pending">Pending Only</option>
+              <option value="settled">Settled Only</option>
+              <option value="all">All Records</option>
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" id="udharExportCsvBtn">
+              <span data-icon="download" data-size="15"></span> CSV
+            </button>
+          </div>
+          <div id="udharListHost"></div>
         </article>
       </section>
 
@@ -267,6 +359,9 @@
                 <h2 class="card-title">Last 6 Months: Income vs. Expense</h2>
                 <p class="card-sub">Compare cash coming in against spending</p>
               </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="insightsPdfBtn">
+                <span data-icon="printer" data-size="15"></span> PDF Summary
+              </button>
             </div>
             <div class="chart-host" id="sixMonthChart"></div>
           </article>
@@ -281,6 +376,16 @@
             <div id="insightsBreakdownHost"></div>
           </article>
         </div>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Payment Methods Breakdown</h2>
+              <p class="card-sub">See whether spending leaks happen on UPI, Cash, Cards, or Bank</p>
+            </div>
+          </div>
+          <div id="insightsPaymentHost"></div>
+        </article>
       </section>
 
       <!-- ================= VIEW: BUDGET ================= -->
@@ -336,49 +441,100 @@
         </div>
       </section>
 
-      <!-- ================= VIEW: CATEGORIES & DATA ================= -->
-      <section class="view" id="view-settings" aria-label="Categories and Data">
+      <!-- ================= VIEW: ACCOUNTS, CATEGORIES & DATA ================= -->
+      <section class="view" id="view-settings" aria-label="Accounts, Categories and Data">
         <div class="settings-grid">
-          <!-- Custom Categories -->
-          <article class="card">
-            <div class="card-header">
-              <div>
-                <h2 class="card-title">Categories</h2>
-                <p class="card-sub">Create custom categories for expenses or income</p>
+          <!-- Left Column: Accounts + Categories -->
+          <div style="display:flex;flex-direction:column;gap:16px;">
+            <!-- Multiple Bank Accounts Manager -->
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Banks &amp; Accounts</h2>
+                  <p class="card-sub">Switch between multiple bank accounts, cards, or cash wallets</p>
+                </div>
               </div>
-            </div>
 
-            <div class="segmented" role="tablist" aria-label="Category type">
-              <button type="button" class="seg-btn active" id="catTabExpense" data-cattype="expense">Expense</button>
-              <button type="button" class="seg-btn" id="catTabIncome" data-cattype="income">Income</button>
-            </div>
+              <div class="account-manage-list" id="accountsManageHost"></div>
 
-            <div class="cat-list" id="catListHost"></div>
+              <hr style="border:none;border-top:1px solid var(--border-subtle);margin:14px 0;" />
 
-            <hr style="border:none;border-top:1px solid var(--border-subtle);margin:16px 0;" />
+              <form id="newAccountForm">
+                <h3 class="card-title" style="margin-bottom:12px;">Add Bank / Account</h3>
+                <div class="form-row-2">
+                  <div class="field">
+                    <label for="newAccName">Account Name</label>
+                    <input type="text" id="newAccName" class="input" maxlength="32" placeholder="e.g. HDFC Bank, SBI, Paytm" required />
+                  </div>
+                  <div class="field">
+                    <label for="newAccType">Type</label>
+                    <select id="newAccType" class="select">
+                      <option value="bank">Bank Account</option>
+                      <option value="cash">Cash Wallet</option>
+                      <option value="credit_card">Credit Card</option>
+                      <option value="wallet">UPI / Wallet</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="newAccOpening">Opening Balance (₹)</label>
+                  <div class="amount-input-wrap">
+                    <span class="amount-prefix">₹</span>
+                    <input type="number" id="newAccOpening" class="input" inputmode="decimal" step="0.01" placeholder="0" />
+                  </div>
+                </div>
+                <div class="field">
+                  <label>Color</label>
+                  <div class="color-swatches" id="accColorPicker"></div>
+                </div>
+                <p class="form-error hidden" id="accFormError"></p>
+                <button type="submit" class="btn btn-primary btn-sm" style="margin-top:6px;">
+                  <span data-icon="plus" data-size="15"></span> Add Account
+                </button>
+              </form>
+            </article>
 
-            <form id="newCategoryForm">
-              <h3 class="card-title" style="margin-bottom:12px;">Add Custom Category</h3>
-              <div class="field">
-                <label for="newCatName">Category Name</label>
-                <input type="text" id="newCatName" class="input" maxlength="32" placeholder="e.g. Chai & Snacks, Subscriptions, Gym" required />
+            <!-- Custom Categories -->
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">Categories</h2>
+                  <p class="card-sub">Create custom categories for expenses or income</p>
+                </div>
               </div>
-              <div class="field">
-                <label>Color</label>
-                <div class="color-swatches" id="catColorPicker"></div>
-              </div>
-              <div class="field">
-                <label>Icon</label>
-                <div class="icon-choices" id="catIconPicker"></div>
-              </div>
-              <p class="form-error hidden" id="catFormError"></p>
-              <button type="submit" class="btn btn-primary" style="margin-top:6px;">
-                <span data-icon="plus" data-size="16"></span> Add Category
-              </button>
-            </form>
-          </article>
 
-          <!-- Data, Export & Preferences -->
+              <div class="segmented" role="tablist" aria-label="Category type">
+                <button type="button" class="seg-btn active" id="catTabExpense" data-cattype="expense">Expense</button>
+                <button type="button" class="seg-btn" id="catTabIncome" data-cattype="income">Income</button>
+              </div>
+
+              <div class="cat-list" id="catListHost"></div>
+
+              <hr style="border:none;border-top:1px solid var(--border-subtle);margin:16px 0;" />
+
+              <form id="newCategoryForm">
+                <h3 class="card-title" style="margin-bottom:12px;">Add Custom Category</h3>
+                <div class="field">
+                  <label for="newCatName">Category Name</label>
+                  <input type="text" id="newCatName" class="input" maxlength="32" placeholder="e.g. Chai & Snacks, Subscriptions, Gym" required />
+                </div>
+                <div class="field">
+                  <label>Color</label>
+                  <div class="color-swatches" id="catColorPicker"></div>
+                </div>
+                <div class="field">
+                  <label>Icon</label>
+                  <div class="icon-choices" id="catIconPicker"></div>
+                </div>
+                <p class="form-error hidden" id="catFormError"></p>
+                <button type="submit" class="btn btn-primary btn-sm" style="margin-top:6px;">
+                  <span data-icon="plus" data-size="15"></span> Add Category
+                </button>
+              </form>
+            </article>
+          </div>
+
+          <!-- Right Column: Preferences, Exports & Danger Zone -->
           <div style="display:flex;flex-direction:column;gap:16px;">
             <article class="card">
               <div class="card-header">
@@ -414,11 +570,20 @@
             <article class="card">
               <div class="card-header">
                 <div>
-                  <h2 class="card-title">Export &amp; Backup</h2>
+                  <h2 class="card-title">Reports, Export &amp; Backup</h2>
                   <p class="card-sub" id="dataCountSub">0 transactions stored locally</p>
                 </div>
               </div>
               <div class="data-action-list">
+                <div class="data-action-row">
+                  <div>
+                    <h4>Monthly PDF Summary</h4>
+                    <p>Clean printable report for the selected month</p>
+                  </div>
+                  <button type="button" class="btn btn-primary btn-sm" id="settingsPrintPdfBtn">
+                    <span data-icon="printer" data-size="14"></span> PDF
+                  </button>
+                </div>
                 <div class="data-action-row">
                   <div>
                     <h4>Export Month (CSV)</h4>
@@ -429,16 +594,16 @@
                 <div class="data-action-row">
                   <div>
                     <h4>Export All (CSV)</h4>
-                    <p>Complete spreadsheet of all saved entries</p>
+                    <p>Complete spreadsheet including account &amp; method</p>
                   </div>
                   <button type="button" class="btn btn-secondary btn-sm" id="exportAllCsvBtn">CSV</button>
                 </div>
                 <div class="data-action-row">
                   <div>
                     <h4>Full Backup (JSON)</h4>
-                    <p>Includes budgets, custom categories &amp; entries</p>
+                    <p>Includes accounts, Udhar, budgets, categories &amp; entries</p>
                   </div>
-                  <button type="button" class="btn btn-primary btn-sm" id="exportJsonBtn">Backup</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="exportJsonBtn">Backup</button>
                 </div>
                 <div class="data-action-row">
                   <div>
@@ -461,7 +626,7 @@
                 </div>
               </div>
               <p style="font-size:0.85rem;color:var(--text-secondary);margin-bottom:12px;">
-                In Chrome on Android, open the <strong>⋮</strong> menu and tap <strong>Install app</strong> (or <strong>Add to Home screen</strong>). It works offline without Google Play. When you're ready for a standalone <code>.apk</code> file later, you can wrap this same folder using PWABuilder or Capacitor.
+                Open in Chrome on Android and tap <strong>⋮ → Install app</strong> to keep it fullscreen offline. Or wrap your GitHub Pages URL via PWABuilder for a standalone <code>.apk</code>.
               </p>
               <button type="button" class="btn btn-primary btn-sm hidden" id="settingsInstallBtn">
                 <span data-icon="smartphone" data-size="15"></span> Install App Now
@@ -493,24 +658,28 @@
   <!-- Mobile Bottom Navigation -->
   <nav class="mobile-bottom-nav" aria-label="Mobile navigation">
     <button type="button" class="mb-item active" data-view="overview">
-      <span data-icon="grid" data-size="20"></span>
+      <span data-icon="grid" data-size="19"></span>
       <span>Overview</span>
     </button>
     <button type="button" class="mb-item" data-view="history">
-      <span data-icon="list" data-size="20"></span>
+      <span data-icon="list" data-size="19"></span>
       <span>History</span>
     </button>
+    <button type="button" class="mb-item" data-view="udhar">
+      <span data-icon="users" data-size="19"></span>
+      <span>Udhar</span>
+    </button>
     <button type="button" class="mb-item" data-view="insights">
-      <span data-icon="chart" data-size="20"></span>
+      <span data-icon="chart" data-size="19"></span>
       <span>Insights</span>
     </button>
     <button type="button" class="mb-item" data-view="budget">
-      <span data-icon="target" data-size="20"></span>
+      <span data-icon="target" data-size="19"></span>
       <span>Budget</span>
     </button>
     <button type="button" class="mb-item" data-view="settings">
-      <span data-icon="sliders" data-size="20"></span>
-      <span>Settings</span>
+      <span data-icon="sliders" data-size="19"></span>
+      <span>More</span>
     </button>
   </nav>
 
@@ -549,13 +718,23 @@
         </div>
 
         <div class="field">
+          <label for="txAccount">Account / Bank</label>
+          <select id="txAccount" class="select"></select>
+        </div>
+
+        <div class="field">
+          <label>Payment Method</label>
+          <div class="method-chip-row" id="txMethodChips"></div>
+        </div>
+
+        <div class="field">
           <label>Category</label>
           <div class="cat-chip-grid" id="txCatChips"></div>
         </div>
 
         <div class="field">
           <label for="txTags">Tags (optional, comma separated)</label>
-          <input type="text" id="txTags" class="input" placeholder="e.g. upi, work, weekend" />
+          <input type="text" id="txTags" class="input" placeholder="e.g. work, weekend, essentials" />
         </div>
 
         <div class="field" style="margin-bottom:4px;">
@@ -575,6 +754,99 @@
     </form>
   </dialog>
 
+  <!-- Add / Edit Udhar (Lend & Borrow) Modal -->
+  <dialog class="modal" id="udharModal" aria-labelledby="udharModalTitle">
+    <div class="modal-header">
+      <h2 id="udharModalTitle">Add Udhar</h2>
+      <button type="button" class="icon-btn ghost" data-close-modal="udharModal" aria-label="Close">
+        <span data-icon="x" data-size="18"></span>
+      </button>
+    </div>
+    <form id="udharForm">
+      <div class="modal-body">
+        <div class="segmented">
+          <button type="button" class="seg-btn active income" id="udharKindLent">Lent (They owe me)</button>
+          <button type="button" class="seg-btn expense" id="udharKindBorrowed">Borrowed (I owe)</button>
+        </div>
+
+        <div class="field">
+          <label for="udharPerson">Person Name</label>
+          <input type="text" id="udharPerson" class="input" maxlength="60" placeholder="e.g. Rahul, Aman, Roommate" required />
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="udharAmount">Amount (₹)</label>
+            <div class="amount-input-wrap">
+              <span class="amount-prefix">₹</span>
+              <input type="number" id="udharAmount" class="input amount-input-lg" inputmode="decimal" step="0.01" min="0.01" placeholder="0" required />
+            </div>
+          </div>
+          <div class="field">
+            <label for="udharDate">Date</label>
+            <input type="date" id="udharDate" class="input" style="height:56px;" required />
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="udharDueDate">Due Date (optional)</label>
+            <input type="date" id="udharDueDate" class="input" />
+          </div>
+          <div class="field">
+            <label for="udharAccount">Account / Bank</label>
+            <select id="udharAccount" class="select"></select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Payment Method</label>
+          <div class="method-chip-row" id="udharMethodChips"></div>
+        </div>
+
+        <div class="field" style="margin-bottom:4px;">
+          <label for="udharNote">Note (optional)</label>
+          <textarea id="udharNote" class="textarea" rows="2" maxlength="240" placeholder="Reason, e.g. dinner split, train ticket…"></textarea>
+        </div>
+        <p class="form-error hidden" id="udharFormError"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-danger btn-sm hidden" id="udharDeleteBtn" style="margin-right:auto;">
+          <span data-icon="trash" data-size="14"></span> Delete
+        </button>
+        <button type="button" class="btn btn-ghost" data-close-modal="udharModal">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="udharSubmitBtn">Save Udhar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Partial / Full Settle Udhar Modal -->
+  <dialog class="modal" id="udharPayModal" aria-labelledby="udharPayTitle">
+    <div class="modal-header">
+      <h2 id="udharPayTitle">Record Repayment</h2>
+      <button type="button" class="icon-btn ghost" data-close-modal="udharPayModal" aria-label="Close">
+        <span data-icon="x" data-size="18"></span>
+      </button>
+    </div>
+    <form id="udharPayForm">
+      <div class="modal-body">
+        <p id="udharPayDesc" style="margin-bottom:14px;color:var(--text-secondary);font-size:0.9rem;"></p>
+        <div class="field">
+          <label for="udharPayAmount">Amount Received / Paid (₹)</label>
+          <div class="amount-input-wrap">
+            <span class="amount-prefix">₹</span>
+            <input type="number" id="udharPayAmount" class="input amount-input-lg" inputmode="decimal" step="0.01" min="0.01" required />
+          </div>
+          <span class="field-hint">Enter a partial amount or leave full pending amount to mark settled.</span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close-modal="udharPayModal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Record Payment</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Import Backup Modal -->
   <dialog class="modal" id="importModal" aria-labelledby="importModalTitle">
     <div class="modal-header">
@@ -589,7 +861,7 @@
         <button type="button" class="seg-btn active" id="importModeMerge">Merge with existing</button>
         <button type="button" class="seg-btn" id="importModeReplace">Replace everything</button>
       </div>
-      <p class="field-hint" id="importModeHint">Adds new entries and categories without deleting what you already have.</p>
+      <p class="field-hint" id="importModeHint">Adds new entries, accounts, Udhar, and categories without deleting what you already have.</p>
     </div>
     <div class="modal-footer">
       <button type="button" class="btn btn-ghost" data-close-modal="importModal">Cancel</button>
@@ -608,7 +880,7 @@
     <form id="clearDataForm">
       <div class="modal-body">
         <p style="font-size:0.92rem;color:var(--text-secondary);margin-bottom:14px;">
-          This will permanently erase every transaction, monthly budget, and custom category saved on this device. Export a JSON backup first if you might need them later.
+          This will permanently erase every transaction, account, Udhar record, monthly budget, and custom category saved on this device. Export a JSON backup first if you might need them later.
         </p>
         <div class="field" style="margin-bottom:0;">
           <label for="clearConfirmInput">Type <strong>DELETE</strong> to confirm</label>
@@ -624,6 +896,9 @@
 
   <!-- Toast Stack -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <!-- Hidden Printable Monthly PDF Summary (visible ONLY when printing/saving as PDF) -->
+  <section class="print-report" id="printReport" aria-hidden="true"></section>
 
   <script src="./js/icons.js"></script>
   <script src="./js/store.js"></script>

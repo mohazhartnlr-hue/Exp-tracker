@@ -1,6 +1,26 @@
-/* My Expenses — Offline-first local data store, INR formatting & analytics engine */
+/* My Expenses — Offline-first local data store, INR formatting & analytics engine (v2) */
 (function () {
   const STORAGE_KEY = "myexpenses.data.v1";
+
+  const PAYMENT_METHODS = [
+    { id: "upi", name: "UPI", short: "UPI", icon: "upi", color: "#10B981" },
+    { id: "cash", name: "Cash", short: "Cash", icon: "cash", color: "#F59E0B" },
+    { id: "debit_card", name: "Debit Card", short: "Debit", icon: "card", color: "#38BDF8" },
+    { id: "credit_card", name: "Credit Card", short: "Credit", icon: "card", color: "#A78BFA" },
+    { id: "bank", name: "Bank Transfer", short: "Bank", icon: "bank", color: "#60A5FA" },
+  ];
+
+  const ACCOUNT_TYPES = [
+    { id: "bank", name: "Bank Account", icon: "bank" },
+    { id: "cash", name: "Cash Wallet", icon: "cash" },
+    { id: "credit_card", name: "Credit Card", icon: "card" },
+    { id: "wallet", name: "UPI / Wallet", icon: "upi" },
+  ];
+
+  const DEFAULT_ACCOUNTS = [
+    { id: "acc_bank", name: "Primary Bank", type: "bank", openingBalance: 0, color: "#10B981", isDefault: true },
+    { id: "acc_cash", name: "Cash Wallet", type: "cash", openingBalance: 0, color: "#F59E0B", isDefault: true },
+  ];
 
   const DEFAULT_CATEGORIES = [
     // Expense categories
@@ -28,11 +48,16 @@
     "#EC4899", "#94A3B8",
   ];
 
+  const VALID_METHOD_IDS = new Set(PAYMENT_METHODS.map((m) => m.id));
+  const VALID_ACC_TYPES = new Set(ACCOUNT_TYPES.map((a) => a.id));
+
   function emptyState() {
     return {
-      version: 1,
+      version: 2,
       transactions: [],
       categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+      accounts: DEFAULT_ACCOUNTS.map((a) => ({ ...a })),
+      udhar: [],
       budget: {
         monthlyLimit: 0, // 0 means unset
         overrides: {}, // { "YYYY-MM": number }
@@ -67,7 +92,6 @@
           }))
       : base.categories;
 
-    // Guarantee fallback categories always exist
     if (!cats.some((c) => c.id === "other_exp")) {
       cats.push({ ...DEFAULT_CATEGORIES.find((c) => c.id === "other_exp") });
     }
@@ -75,7 +99,29 @@
       cats.push({ ...DEFAULT_CATEGORIES.find((c) => c.id === "other_inc") });
     }
 
+    const accounts = Array.isArray(raw.accounts) && raw.accounts.length > 0
+      ? raw.accounts
+          .filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && a.name.trim())
+          .map((a) => ({
+            id: a.id.trim().slice(0, 40),
+            name: a.name.trim().slice(0, 32),
+            type: VALID_ACC_TYPES.has(a.type) ? a.type : "bank",
+            openingBalance: Number.isFinite(Number(a.openingBalance))
+              ? Math.round(Number(a.openingBalance) * 100) / 100
+              : 0,
+            color: /^#[0-9a-fA-F]{6}$/.test(a.color || "") ? a.color : "#10B981",
+            isDefault: Boolean(a.isDefault),
+          }))
+      : base.accounts;
+
+    if (accounts.length === 0) {
+      accounts.push({ ...DEFAULT_ACCOUNTS[0] });
+    }
+
+    const accIds = new Set(accounts.map((a) => a.id));
+    const defaultAccId = accounts[0].id;
     const catIds = new Set(cats.map((c) => c.id));
+
     const txs = Array.isArray(raw.transactions)
       ? raw.transactions
           .filter((t) => t && (t.type === "expense" || t.type === "income") && Number(t.amount) > 0 && /^\d{4}-\d{2}-\d{2}$/.test(t.date || ""))
@@ -85,6 +131,8 @@
             amount: Math.round(Number(t.amount) * 100) / 100,
             title: String(t.title || "").trim().slice(0, 80),
             categoryId: catIds.has(t.categoryId) ? t.categoryId : t.type === "income" ? "other_inc" : "other_exp",
+            paymentMethod: VALID_METHOD_IDS.has(t.paymentMethod) ? t.paymentMethod : "upi",
+            accountId: accIds.has(t.accountId) ? t.accountId : defaultAccId,
             date: t.date,
             note: String(t.note || "").trim().slice(0, 240),
             tags: Array.isArray(t.tags)
@@ -93,6 +141,29 @@
             createdAt: typeof t.createdAt === "number" ? t.createdAt : Date.now(),
             updatedAt: typeof t.updatedAt === "number" ? t.updatedAt : Date.now(),
           }))
+      : [];
+
+    const udhar = Array.isArray(raw.udhar)
+      ? raw.udhar
+          .filter((u) => u && (u.kind === "lent" || u.kind === "borrowed") && String(u.person || "").trim() && Number(u.amount) > 0 && /^\d{4}-\d{2}-\d{2}$/.test(u.date || ""))
+          .map((u) => {
+            const amount = Math.round(Number(u.amount) * 100) / 100;
+            const settled = Math.min(amount, Math.max(0, Math.round((Number(u.settledAmount) || 0) * 100) / 100));
+            return {
+              id: typeof u.id === "string" && u.id ? u.id : genId("ud"),
+              kind: u.kind,
+              person: String(u.person).trim().slice(0, 60),
+              amount,
+              settledAmount: settled,
+              date: u.date,
+              dueDate: /^\d{4}-\d{2}-\d{2}$/.test(u.dueDate || "") ? u.dueDate : "",
+              paymentMethod: VALID_METHOD_IDS.has(u.paymentMethod) ? u.paymentMethod : "upi",
+              accountId: accIds.has(u.accountId) ? u.accountId : defaultAccId,
+              note: String(u.note || "").trim().slice(0, 240),
+              createdAt: typeof u.createdAt === "number" ? u.createdAt : Date.now(),
+              updatedAt: typeof u.updatedAt === "number" ? u.updatedAt : Date.now(),
+            };
+          })
       : [];
 
     const overrides = {};
@@ -105,9 +176,11 @@
     }
 
     return {
-      version: 1,
+      version: 2,
       transactions: txs,
       categories: cats,
+      accounts,
+      udhar,
       budget: {
         monthlyLimit: raw.budget && Number.isFinite(Number(raw.budget.monthlyLimit)) && Number(raw.budget.monthlyLimit) >= 0
           ? Math.round(Number(raw.budget.monthlyLimit) * 100) / 100
@@ -221,6 +294,55 @@
     return `${sign}₹${Math.round(abs)}`;
   }
 
+  function matchAccount(tx, accountId) {
+    return !accountId || accountId === "all" || tx.accountId === accountId;
+  }
+
+  function getMethodMap() {
+    const map = {};
+    PAYMENT_METHODS.forEach((m) => { map[m.id] = m; });
+    return map;
+  }
+
+  function getAccountMap() {
+    const map = {};
+    state.accounts.forEach((a) => { map[a.id] = a; });
+    return map;
+  }
+
+  function getAccountBalances() {
+    const totals = {};
+    state.accounts.forEach((a) => {
+      totals[a.id] = {
+        ...a,
+        income: 0,
+        expense: 0,
+        txCount: 0,
+        balance: a.openingBalance || 0,
+      };
+    });
+
+    state.transactions.forEach((t) => {
+      const bucket = totals[t.accountId];
+      if (!bucket) return;
+      bucket.txCount += 1;
+      if (t.type === "income") {
+        bucket.income += t.amount;
+        bucket.balance += t.amount;
+      } else {
+        bucket.expense += t.amount;
+        bucket.balance -= t.amount;
+      }
+    });
+
+    return Object.values(totals).map((a) => ({
+      ...a,
+      income: Math.round(a.income * 100) / 100,
+      expense: Math.round(a.expense * 100) / 100,
+      balance: Math.round(a.balance * 100) / 100,
+    }));
+  }
+
   // ---- Budget & Safe-to-Spend math ----
   function getMonthBudget(ym) {
     if (Object.prototype.hasOwnProperty.call(state.budget.overrides, ym)) {
@@ -229,8 +351,9 @@
     return state.budget.monthlyLimit || 0;
   }
 
-  function getMonthSummary(ym) {
-    const txs = state.transactions.filter((t) => t.date.startsWith(ym));
+  function getMonthSummary(ym, accountId = "all") {
+    const scopedAll = state.transactions.filter((t) => matchAccount(t, accountId));
+    const txs = scopedAll.filter((t) => t.date.startsWith(ym));
     const totalExpense = txs.filter((t) => t.type === "expense").reduce((s, t) => s + t.amount, 0);
     const totalIncome = txs.filter((t) => t.type === "income").reduce((s, t) => s + t.amount, 0);
     const net = totalIncome - totalExpense;
@@ -243,7 +366,7 @@
     const curYM = currentMonthKey();
     const todayDay = Number(todayISO().slice(8, 10));
 
-    let monthStatus = "current"; // past | current | future
+    let monthStatus = "current";
     let daysElapsed = totalDays;
     let daysLeft = 0;
 
@@ -258,7 +381,7 @@
     } else {
       monthStatus = "current";
       daysElapsed = Math.max(1, todayDay);
-      daysLeft = totalDays - todayDay + 1; // includes today
+      daysLeft = totalDays - todayDay + 1;
     }
 
     const dailySafe = hasBudget && daysLeft > 0 ? remaining / daysLeft : null;
@@ -266,16 +389,21 @@
     const projectedSpend = monthStatus === "current" ? avgDailySpend * totalDays : totalExpense;
     const timeElapsedPct = totalDays > 0 ? (daysElapsed / totalDays) * 100 : 0;
 
-    const allIncome = state.transactions.filter((t) => t.type === "income").reduce((s, t) => s + t.amount, 0);
-    const allExpense = state.transactions.filter((t) => t.type === "expense").reduce((s, t) => s + t.amount, 0);
+    const openingSum = state.accounts
+      .filter((a) => !accountId || accountId === "all" || a.id === accountId)
+      .reduce((s, a) => s + (a.openingBalance || 0), 0);
+
+    const allIncome = scopedAll.filter((t) => t.type === "income").reduce((s, t) => s + t.amount, 0);
+    const allExpense = scopedAll.filter((t) => t.type === "expense").reduce((s, t) => s + t.amount, 0);
 
     return {
       ym,
+      accountId,
       txs,
       totalExpense: Math.round(totalExpense * 100) / 100,
       totalIncome: Math.round(totalIncome * 100) / 100,
       net: Math.round(net * 100) / 100,
-      allTimeBalance: Math.round((allIncome - allExpense) * 100) / 100,
+      allTimeBalance: Math.round((openingSum + allIncome - allExpense) * 100) / 100,
       budget,
       hasBudget,
       remaining: Math.round(remaining * 100) / 100,
@@ -298,12 +426,13 @@
     return map;
   }
 
-  function getCategoryBreakdown(ym, type = "expense") {
+  function getCategoryBreakdown(ym, type = "expense", accountId = "all") {
     const map = getCategoryMap();
     const totals = {};
     let grand = 0;
 
     state.transactions.forEach((t) => {
+      if (!matchAccount(t, accountId)) return;
       if (ym && !t.date.startsWith(ym)) return;
       if (t.type !== type) return;
       grand += t.amount;
@@ -335,10 +464,45 @@
       .sort((a, b) => b.amount - a.amount);
   }
 
-  function getDailyExpenseSeries(ym) {
+  function getPaymentBreakdown(ym, type = "expense", accountId = "all") {
+    const map = getMethodMap();
+    const totals = {};
+    let grand = 0;
+
+    state.transactions.forEach((t) => {
+      if (!matchAccount(t, accountId)) return;
+      if (ym && !t.date.startsWith(ym)) return;
+      if (t.type !== type) return;
+      const mid = VALID_METHOD_IDS.has(t.paymentMethod) ? t.paymentMethod : "upi";
+      grand += t.amount;
+      if (!totals[mid]) {
+        totals[mid] = { methodId: mid, amount: 0, count: 0 };
+      }
+      totals[mid].amount += t.amount;
+      totals[mid].count += 1;
+    });
+
+    return Object.values(totals)
+      .map((row) => {
+        const m = map[row.methodId] || PAYMENT_METHODS[0];
+        return {
+          ...row,
+          amount: Math.round(row.amount * 100) / 100,
+          share: grand > 0 ? (row.amount / grand) * 100 : 0,
+          name: m.name,
+          short: m.short,
+          icon: m.icon,
+          color: m.color,
+        };
+      })
+      .sort((a, b) => b.amount - a.amount);
+  }
+
+  function getDailyExpenseSeries(ym, accountId = "all") {
     const totalDays = daysInMonth(ym);
     const values = Array(totalDays).fill(0);
     state.transactions.forEach((t) => {
+      if (!matchAccount(t, accountId)) return;
       if (t.type !== "expense" || !t.date.startsWith(ym)) return;
       const day = Number(t.date.slice(8, 10));
       if (day >= 1 && day <= totalDays) values[day - 1] += t.amount;
@@ -350,11 +514,11 @@
     }));
   }
 
-  function getSixMonthSeries(endYM) {
+  function getSixMonthSeries(endYM, accountId = "all") {
     const result = [];
     for (let i = 5; i >= 0; i--) {
       const ym = shiftMonth(endYM, -i);
-      const txs = state.transactions.filter((t) => t.date.startsWith(ym));
+      const txs = state.transactions.filter((t) => matchAccount(t, accountId) && t.date.startsWith(ym));
       const expense = txs.filter((t) => t.type === "expense").reduce((s, t) => s + t.amount, 0);
       const income = txs.filter((t) => t.type === "income").reduce((s, t) => s + t.amount, 0);
       const [y, m] = ym.split("-").map(Number);
@@ -369,11 +533,12 @@
     return result;
   }
 
-  function getInsights(ym) {
-    const summary = getMonthSummary(ym);
-    const breakdown = getCategoryBreakdown(ym, "expense");
+  function getInsights(ym, accountId = "all") {
+    const summary = getMonthSummary(ym, accountId);
+    const breakdown = getCategoryBreakdown(ym, "expense", accountId);
+    const paymentBreakdown = getPaymentBreakdown(ym, "expense", accountId);
     const expenses = summary.txs.filter((t) => t.type === "expense");
-    const prevSummary = getMonthSummary(shiftMonth(ym, -1));
+    const prevSummary = getMonthSummary(shiftMonth(ym, -1), accountId);
 
     const biggest = expenses.length > 0
       ? expenses.reduce((best, t) => (t.amount > best.amount ? t : best), expenses[0])
@@ -402,8 +567,10 @@
     return {
       summary,
       topCategory: breakdown[0] || null,
+      topPayment: paymentBreakdown[0] || null,
       biggest,
       breakdown,
+      paymentBreakdown,
       weekendTotal: Math.round(weekendSum * 100) / 100,
       weekdayTotal: Math.round(weekdaySum * 100) / 100,
       weekendAvg: weekendDays.size > 0 ? Math.round((weekendSum / weekendDays.size) * 100) / 100 : 0,
@@ -415,6 +582,33 @@
     };
   }
 
+  function getUdharSummary() {
+    let toReceive = 0;
+    let toPay = 0;
+    let pendingCount = 0;
+    let settledCount = 0;
+
+    state.udhar.forEach((u) => {
+      const due = Math.max(0, Math.round((u.amount - (u.settledAmount || 0)) * 100) / 100);
+      if (due <= 0.005) {
+        settledCount += 1;
+      } else {
+        pendingCount += 1;
+        if (u.kind === "lent") toReceive += due;
+        else toPay += due;
+      }
+    });
+
+    return {
+      toReceive: Math.round(toReceive * 100) / 100,
+      toPay: Math.round(toPay * 100) / 100,
+      net: Math.round((toReceive - toPay) * 100) / 100,
+      pendingCount,
+      settledCount,
+      totalCount: state.udhar.length,
+    };
+  }
+
   function getAllTags() {
     const set = new Set();
     state.transactions.forEach((t) => {
@@ -423,7 +617,7 @@
     return [...set].sort();
   }
 
-  // ---- CSV export helper ----
+  // ---- CSV export helpers ----
   function csvSafe(val) {
     let s = String(val ?? "");
     if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
@@ -431,34 +625,69 @@
     return s;
   }
 
-  function buildCSV(scope = "all", ym = null) {
-    const map = getCategoryMap();
-    const list = scope === "month" && ym
-      ? state.transactions.filter((t) => t.date.startsWith(ym))
-      : [...state.transactions];
+  function buildCSV(scope = "all", ym = null, accountId = "all") {
+    const catMap = getCategoryMap();
+    const accMap = getAccountMap();
+    const methMap = getMethodMap();
+    const list = state.transactions.filter((t) => {
+      if (!matchAccount(t, accountId)) return false;
+      if (scope === "month" && ym && !t.date.startsWith(ym)) return false;
+      return true;
+    });
     list.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
 
-    const header = ["Date", "Type", "Title", "Category", "Amount (INR)", "Tags", "Note"];
+    const header = ["Date", "Type", "Title", "Category", "Account", "Payment Method", "Amount (INR)", "Tags", "Note"];
     const rows = [header.map(csvSafe).join(",")];
     list.forEach((t) => {
-      const cat = map[t.categoryId];
+      const cat = catMap[t.categoryId];
+      const acc = accMap[t.accountId];
+      const meth = methMap[t.paymentMethod];
       rows.push([
         t.date,
         t.type,
         t.title || (cat ? cat.name : ""),
         cat ? cat.name : t.categoryId,
+        acc ? acc.name : "",
+        meth ? meth.name : "",
         t.amount.toFixed(2),
         (t.tags || []).join(" "),
         t.note || "",
       ].map(csvSafe).join(","));
     });
-    // BOM ensures Excel & Sheets display ₹ / UTF-8 cleanly
     return "\uFEFF" + rows.join("\r\n");
   }
 
-  // ---- Mutations ----
+  function buildUdharCSV() {
+    const accMap = getAccountMap();
+    const methMap = getMethodMap();
+    const list = [...state.udhar].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+    const header = ["Date", "Due Date", "Type", "Person", "Amount (INR)", "Settled (INR)", "Pending (INR)", "Status", "Account", "Payment Method", "Note"];
+    const rows = [header.map(csvSafe).join(",")];
+    list.forEach((u) => {
+      const pending = Math.max(0, u.amount - (u.settledAmount || 0));
+      const status = pending <= 0.005 ? "Settled" : (u.settledAmount > 0 ? "Partial" : "Pending");
+      rows.push([
+        u.date,
+        u.dueDate || "",
+        u.kind === "lent" ? "Lent (To Receive)" : "Borrowed (To Pay)",
+        u.person,
+        u.amount.toFixed(2),
+        (u.settledAmount || 0).toFixed(2),
+        pending.toFixed(2),
+        status,
+        accMap[u.accountId]?.name || "",
+        methMap[u.paymentMethod]?.name || "",
+        u.note || "",
+      ].map(csvSafe).join(","));
+    });
+    return "\uFEFF" + rows.join("\r\n");
+  }
+
+  // ---- API & Mutations ----
   const api = {
     COLORS: CATEGORY_COLORS,
+    PAYMENT_METHODS,
+    ACCOUNT_TYPES,
     getState: () => state,
     todayISO,
     currentMonthKey,
@@ -468,25 +697,37 @@
     formatDateLabel,
     formatINR,
     formatCompactINR,
+    getMethodMap,
+    getAccounts: () => [...state.accounts],
+    getAccountMap,
+    getAccountBalances,
     getMonthBudget,
     getMonthSummary,
     getCategoryMap,
     getCategories: (type) => (type ? state.categories.filter((c) => c.type === type) : [...state.categories]),
     getCategoryBreakdown,
+    getPaymentBreakdown,
     getDailyExpenseSeries,
     getSixMonthSeries,
     getInsights,
+    getUdharSummary,
+    getUdharList: () => [...state.udhar],
     getAllTags,
     buildCSV,
+    buildUdharCSV,
 
+    // Transactions
     addTransaction(data) {
       const now = Date.now();
+      const defaultAccId = state.accounts[0] ? state.accounts[0].id : "acc_bank";
       const tx = {
         id: genId("tx"),
         type: data.type === "income" ? "income" : "expense",
         amount: Math.round(Number(data.amount) * 100) / 100,
         title: String(data.title || "").trim().slice(0, 80),
         categoryId: data.categoryId,
+        paymentMethod: VALID_METHOD_IDS.has(data.paymentMethod) ? data.paymentMethod : "upi",
+        accountId: state.accounts.some((a) => a.id === data.accountId) ? data.accountId : defaultAccId,
         date: data.date,
         note: String(data.note || "").trim().slice(0, 240),
         tags: [...new Set((data.tags || []).map((g) => String(g).trim().toLowerCase().replace(/^#+/, "")).filter(Boolean))].slice(0, 6),
@@ -516,6 +757,8 @@
         amount: Math.round(Number(patch.amount) * 100) / 100,
         title: String(patch.title || "").trim().slice(0, 80),
         categoryId: patch.categoryId || cur.categoryId,
+        paymentMethod: VALID_METHOD_IDS.has(patch.paymentMethod) ? patch.paymentMethod : (cur.paymentMethod || "upi"),
+        accountId: state.accounts.some((a) => a.id === patch.accountId) ? patch.accountId : cur.accountId,
         date: patch.date || cur.date,
         note: String(patch.note || "").trim().slice(0, 240),
         tags: [...new Set((patch.tags || []).map((g) => String(g).trim().toLowerCase().replace(/^#+/, "")).filter(Boolean))].slice(0, 6),
@@ -534,6 +777,156 @@
       return removed;
     },
 
+    // Accounts (multiple banks/wallets)
+    addAccount({ name, type, openingBalance, color }) {
+      const cleanName = String(name || "").trim().slice(0, 32);
+      if (!cleanName) return { error: "Please enter an account name." };
+      if (state.accounts.some((a) => a.name.toLowerCase() === cleanName.toLowerCase())) {
+        return { error: "An account with that name already exists." };
+      }
+      const acc = {
+        id: genId("acc"),
+        name: cleanName,
+        type: VALID_ACC_TYPES.has(type) ? type : "bank",
+        openingBalance: Number.isFinite(Number(openingBalance))
+          ? Math.round(Number(openingBalance) * 100) / 100
+          : 0,
+        color: /^#[0-9a-fA-F]{6}$/.test(color || "") ? color : "#10B981",
+        isDefault: false,
+      };
+      state.accounts.push(acc);
+      save();
+      return { account: acc };
+    },
+
+    updateAccount(id, patch) {
+      const idx = state.accounts.findIndex((a) => a.id === id);
+      if (idx === -1) return { error: "Account not found." };
+      const cur = state.accounts[idx];
+      const nextName = String(patch.name ?? cur.name).trim().slice(0, 32);
+      if (!nextName) return { error: "Account name cannot be empty." };
+      state.accounts[idx] = {
+        ...cur,
+        name: nextName,
+        type: VALID_ACC_TYPES.has(patch.type) ? patch.type : cur.type,
+        openingBalance: Number.isFinite(Number(patch.openingBalance))
+          ? Math.round(Number(patch.openingBalance) * 100) / 100
+          : cur.openingBalance,
+        color: /^#[0-9a-fA-F]{6}$/.test(patch.color || "") ? patch.color : cur.color,
+      };
+      save();
+      return { account: state.accounts[idx] };
+    },
+
+    deleteAccount(id) {
+      if (state.accounts.length <= 1) {
+        return { error: "You must keep at least one account." };
+      }
+      const idx = state.accounts.findIndex((a) => a.id === id);
+      if (idx === -1) return { error: "Account not found." };
+      const fallback = state.accounts.find((a) => a.id !== id).id;
+      let reassigned = 0;
+      state.transactions.forEach((t) => {
+        if (t.accountId === id) {
+          t.accountId = fallback;
+          reassigned += 1;
+        }
+      });
+      state.udhar.forEach((u) => {
+        if (u.accountId === id) u.accountId = fallback;
+      });
+      state.accounts.splice(idx, 1);
+      save();
+      return { reassigned, fallbackId: fallback };
+    },
+
+    // Lend & Borrow (Udhar)
+    addUdhar(data) {
+      const now = Date.now();
+      const amount = Math.round(Number(data.amount) * 100) / 100;
+      const defaultAccId = state.accounts[0] ? state.accounts[0].id : "acc_bank";
+      const rec = {
+        id: genId("ud"),
+        kind: data.kind === "borrowed" ? "borrowed" : "lent",
+        person: String(data.person || "").trim().slice(0, 60),
+        amount,
+        settledAmount: Math.min(amount, Math.max(0, Math.round((Number(data.settledAmount) || 0) * 100) / 100)),
+        date: data.date || todayISO(),
+        dueDate: /^\d{4}-\d{2}-\d{2}$/.test(data.dueDate || "") ? data.dueDate : "",
+        paymentMethod: VALID_METHOD_IDS.has(data.paymentMethod) ? data.paymentMethod : "upi",
+        accountId: state.accounts.some((a) => a.id === data.accountId) ? data.accountId : defaultAccId,
+        note: String(data.note || "").trim().slice(0, 240),
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.udhar.push(rec);
+      save();
+      return rec;
+    },
+
+    updateUdhar(id, patch) {
+      const idx = state.udhar.findIndex((u) => u.id === id);
+      if (idx === -1) return null;
+      const cur = state.udhar[idx];
+      const amount = Math.round(Number(patch.amount ?? cur.amount) * 100) / 100;
+      const settled = Math.min(amount, Math.max(0, Math.round((Number(patch.settledAmount ?? cur.settledAmount) || 0) * 100) / 100));
+      state.udhar[idx] = {
+        ...cur,
+        kind: patch.kind === "borrowed" ? "borrowed" : "lent",
+        person: String(patch.person ?? cur.person).trim().slice(0, 60),
+        amount,
+        settledAmount: settled,
+        date: patch.date || cur.date,
+        dueDate: /^\d{4}-\d{2}-\d{2}$/.test(patch.dueDate || "") ? patch.dueDate : "",
+        paymentMethod: VALID_METHOD_IDS.has(patch.paymentMethod) ? patch.paymentMethod : cur.paymentMethod,
+        accountId: state.accounts.some((a) => a.id === patch.accountId) ? patch.accountId : cur.accountId,
+        note: String(patch.note ?? cur.note).trim().slice(0, 240),
+        updatedAt: Date.now(),
+      };
+      save();
+      return state.udhar[idx];
+    },
+
+    settleUdhar(id, amountToAdd = null) {
+      const idx = state.udhar.findIndex((u) => u.id === id);
+      if (idx === -1) return null;
+      const cur = state.udhar[idx];
+      if (amountToAdd === null) {
+        cur.settledAmount = cur.amount;
+      } else {
+        cur.settledAmount = Math.min(cur.amount, Math.max(0, Math.round(((cur.settledAmount || 0) + Number(amountToAdd)) * 100) / 100));
+      }
+      cur.updatedAt = Date.now();
+      save();
+      return cur;
+    },
+
+    reopenUdhar(id) {
+      const idx = state.udhar.findIndex((u) => u.id === id);
+      if (idx === -1) return null;
+      state.udhar[idx].settledAmount = 0;
+      state.udhar[idx].updatedAt = Date.now();
+      save();
+      return state.udhar[idx];
+    },
+
+    deleteUdhar(id) {
+      const idx = state.udhar.findIndex((u) => u.id === id);
+      if (idx === -1) return null;
+      const [removed] = state.udhar.splice(idx, 1);
+      save();
+      return removed;
+    },
+
+    restoreUdhar(rec) {
+      if (!rec || !rec.id) return;
+      if (!state.udhar.some((u) => u.id === rec.id)) {
+        state.udhar.push(rec);
+        save();
+      }
+    },
+
+    // Budget
     setDefaultBudget(amount) {
       state.budget.monthlyLimit = Math.max(0, Math.round((Number(amount) || 0) * 100) / 100);
       save();
@@ -548,6 +941,7 @@
       save();
     },
 
+    // Categories
     addCategory({ name, type, icon, color }) {
       const cleanName = String(name || "").trim().slice(0, 32);
       if (!cleanName) return { error: "Please enter a category name." };
@@ -596,6 +990,7 @@
       return JSON.stringify(
         {
           app: "My Expenses",
+          version: 2,
           exportedAt: new Date().toISOString(),
           data: state,
         },
@@ -623,7 +1018,6 @@
       if (mode === "replace") {
         state = normalized;
       } else {
-        // Merge categories by id
         const existingCatIds = new Set(state.categories.map((c) => c.id));
         normalized.categories.forEach((c) => {
           if (!existingCatIds.has(c.id)) {
@@ -631,12 +1025,25 @@
             existingCatIds.add(c.id);
           }
         });
-        // Merge transactions by id
+        const existingAccIds = new Set(state.accounts.map((a) => a.id));
+        normalized.accounts.forEach((a) => {
+          if (!existingAccIds.has(a.id)) {
+            state.accounts.push(a);
+            existingAccIds.add(a.id);
+          }
+        });
         const existingTxIds = new Set(state.transactions.map((t) => t.id));
         normalized.transactions.forEach((t) => {
           if (!existingTxIds.has(t.id)) {
             state.transactions.push(t);
             existingTxIds.add(t.id);
+          }
+        });
+        const existingUdIds = new Set(state.udhar.map((u) => u.id));
+        (normalized.udhar || []).forEach((u) => {
+          if (!existingUdIds.has(u.id)) {
+            state.udhar.push(u);
+            existingUdIds.add(u.id);
           }
         });
         if (state.budget.monthlyLimit === 0 && normalized.budget.monthlyLimit > 0) {

@@ -1,5 +1,5 @@
 /* My Expenses — Offline-first Service Worker */
-const CACHE_NAME = "my-expenses-v2";
+const CACHE_NAME = "my-expenses-v4";
 const PRECACHE_URLS = [
   "./",
   "./index.html",

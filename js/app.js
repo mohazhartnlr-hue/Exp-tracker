@@ -1,25 +1,40 @@
-/* My Expenses — Main dashboard controller */
+/* My Expenses — Main dashboard controller (v2: Multi-bank, Payment Methods, Udhar, Printable PDF) */
 (function () {
   const S = window.ExpenseStore;
 
   const VIEW_META = {
     overview: { title: "Overview", subtitle: "Your monthly spending at a glance" },
     history: { title: "Transactions", subtitle: "Search, filter, edit, or export your entries" },
+    udhar: { title: "Udhar (Lend & Borrow)", subtitle: "Track money friends owe you or you owe them" },
     insights: { title: "Insights", subtitle: "See where your money really goes" },
     budget: { title: "Budget", subtitle: "Control your monthly limit and daily safe spend" },
-    settings: { title: "Categories & Data", subtitle: "Custom categories, appearance, and backups" },
+    settings: { title: "Accounts & Data", subtitle: "Banks, categories, appearance, reports, and backups" },
   };
 
   const ui = {
     view: "overview",
     ym: S.currentMonthKey(),
+    accountId: "all", // "all" or specific account.id
     catManagerType: "expense",
     newCatColor: S.COLORS[0],
     newCatIcon: "tag",
+    newAccColor: S.COLORS[3],
     // Transaction modal state
     editingId: null,
     txType: "expense",
     txCategoryId: "food",
+    txPaymentMethod: "upi",
+    txAccountId: "",
+    // Udhar modal state
+    udharEditingId: null,
+    udharKind: "lent",
+    udharPaymentMethod: "upi",
+    udharPayId: null,
+    udharFilters: {
+      search: "",
+      kind: "all",
+      status: "pending",
+    },
     // Import modal state
     pendingImport: null,
     importMode: "merge",
@@ -28,6 +43,7 @@
       search: "",
       type: "all",
       category: "all",
+      method: "all",
       scope: "month",
       tag: "all",
       sort: "newest",
@@ -67,6 +83,23 @@
     });
     const toggle = document.getElementById("prefDarkToggle");
     if (toggle) toggle.checked = isDark;
+  }
+
+  function getActiveAccountLabel() {
+    if (ui.accountId === "all") return "All Accounts";
+    const acc = S.getAccountMap()[ui.accountId];
+    return acc ? acc.name : "All Accounts";
+  }
+
+  function getAccountIcon(type) {
+    const found = S.ACCOUNT_TYPES.find((a) => a.id === type);
+    return found ? found.icon : "bank";
+  }
+
+  function getDefaultModalAccountId() {
+    if (ui.accountId !== "all" && S.getAccountMap()[ui.accountId]) return ui.accountId;
+    const first = S.getAccounts()[0];
+    return first ? first.id : "acc_bank";
   }
 
   // ---- Toast notifications (with optional Undo action) ----
@@ -111,6 +144,27 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  // ---- Account Switcher (Topbar) ----
+  function renderAccountSwitcher() {
+    const accounts = S.getAccounts();
+    if (ui.accountId !== "all" && !accounts.some((a) => a.id === ui.accountId)) {
+      ui.accountId = "all";
+    }
+    const sel = document.getElementById("accountSwitcher");
+    if (!sel) return;
+    sel.innerHTML = `<option value="all">All Accounts</option>` +
+      accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
+    sel.value = ui.accountId;
+  }
+
+  function populateAccountSelect(selectId, selectedId) {
+    const sel = document.getElementById(selectId);
+    if (!sel) return;
+    const accounts = S.getAccounts();
+    sel.innerHTML = accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("");
+    sel.value = accounts.some((a) => a.id === selectedId) ? selectedId : (accounts[0]?.id || "");
+  }
+
   // ---- Navigation ----
   function setView(view) {
     if (!VIEW_META[view]) view = "overview";
@@ -132,22 +186,28 @@
   }
 
   function renderCurrentView() {
+    renderAccountSwitcher();
     renderMonthPicker();
     if (ui.view === "overview") renderOverview();
     else if (ui.view === "history") renderHistory();
+    else if (ui.view === "udhar") renderUdhar();
     else if (ui.view === "insights") renderInsights();
     else if (ui.view === "budget") renderBudget();
     else if (ui.view === "settings") renderSettings();
   }
 
   // ---- Shared Transaction Row HTML ----
-  function txRowHTML(tx, catMap) {
+  function txRowHTML(tx, catMap, accMap, methMap) {
     const cat = catMap[tx.categoryId] || { name: "Other", icon: "box", color: "#94A3B8" };
+    const acc = accMap[tx.accountId];
+    const meth = methMap[tx.paymentMethod] || S.PAYMENT_METHODS[0];
     const title = tx.title || cat.name;
     const isIncome = tx.type === "income";
     const bgTint = `${cat.color}22`;
     const tagsHtml = (tx.tags || []).map((g) => `<span class="tx-tag">#${esc(g)}</span>`).join("");
     const noteHtml = tx.note ? `<span style="color:var(--text-muted)">· ${esc(tx.note)}</span>` : "";
+    const accBadge = acc ? `<span class="tx-acc-badge">${esc(acc.name)}</span>` : "";
+    const methodBadge = `<span class="tx-method-badge">${window.svgIcon(meth.icon, 11)} ${esc(meth.short)}</span>`;
 
     return `
       <div class="tx-row" data-tx-id="${esc(tx.id)}">
@@ -157,6 +217,8 @@
         <div class="tx-info">
           <div class="tx-title-line">
             <span class="tx-title">${esc(title)}</span>
+            ${methodBadge}
+            ${ui.accountId === "all" ? accBadge : ""}
           </div>
           <div class="tx-meta">
             <span>${esc(cat.name)}</span>
@@ -204,10 +266,44 @@
 
   // ---- OVERVIEW ----
   function renderOverview() {
-    const sum = S.getMonthSummary(ui.ym);
+    const sum = S.getMonthSummary(ui.ym, ui.accountId);
     const catMap = S.getCategoryMap();
+    const accMap = S.getAccountMap();
+    const methMap = S.getMethodMap();
     const expCount = sum.txs.filter((t) => t.type === "expense").length;
     const incCount = sum.txs.filter((t) => t.type === "income").length;
+
+    // Accounts Balance Strip (quick one-tap bank switching)
+    const balances = S.getAccountBalances();
+    const totalAllBal = balances.reduce((s, a) => s + a.balance, 0);
+    const strip = document.getElementById("overviewAccountsStrip");
+    strip.innerHTML = `
+      <button type="button" class="acc-pill-card ${ui.accountId === "all" ? "active" : ""}" data-pick-acc="all">
+        <span class="acc-dot-icon" style="background:var(--accent-soft);color:var(--accent);">
+          ${window.svgIcon("wallet", 17)}
+        </span>
+        <span class="acc-pill-info">
+          <span class="acc-pill-name">All Accounts</span>
+          <span class="acc-pill-bal" style="color:${totalAllBal < 0 ? "var(--expense)" : "var(--text)"}">${esc(S.formatINR(totalAllBal))}</span>
+        </span>
+      </button>` +
+      balances.map((a) => `
+        <button type="button" class="acc-pill-card ${ui.accountId === a.id ? "active" : ""}" data-pick-acc="${esc(a.id)}">
+          <span class="acc-dot-icon" style="background:${esc(a.color)}22;color:${esc(a.color)};">
+            ${window.svgIcon(getAccountIcon(a.type), 17)}
+          </span>
+          <span class="acc-pill-info">
+            <span class="acc-pill-name">${esc(a.name)}</span>
+            <span class="acc-pill-bal" style="color:${a.balance < 0 ? "var(--expense)" : "var(--text)"}">${esc(S.formatINR(a.balance))}</span>
+          </span>
+        </button>`).join("");
+
+    strip.querySelectorAll("[data-pick-acc]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.accountId = btn.dataset.pickAcc;
+        renderCurrentView();
+      });
+    });
 
     // Status Banner
     const bannerHost = document.getElementById("overviewBannerHost");
@@ -216,7 +312,7 @@
         <div class="status-banner danger">
           <div class="status-banner-content">
             ${window.svgIcon("alert", 19)}
-            <span><strong>Budget exceeded!</strong> You've spent <strong>${esc(S.formatINR(Math.abs(sum.remaining)))}</strong> over your ${esc(S.formatINR(sum.budget))} monthly limit.</span>
+            <span><strong>Budget exceeded!</strong> ${ui.accountId === "all" ? "You've" : `${esc(getActiveAccountLabel())} has`} spent <strong>${esc(S.formatINR(Math.abs(sum.remaining)))}</strong> over your ${esc(S.formatINR(sum.budget))} monthly limit.</span>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" id="bannerBudgetBtn">Adjust</button>
         </div>`;
@@ -254,6 +350,9 @@
     if (bBtn) bBtn.addEventListener("click", () => setView("budget"));
 
     // KPI Cards
+    document.getElementById("kpiBalanceLabel").textContent = ui.accountId === "all"
+      ? "Remaining Balance"
+      : `${getActiveAccountLabel()} Balance`;
     const balEl = document.getElementById("kpiBalance");
     balEl.textContent = S.formatINR(sum.allTimeBalance);
     balEl.className = `kpi-value tabular ${sum.allTimeBalance < 0 ? "negative" : sum.allTimeBalance > 0 ? "positive" : ""}`;
@@ -278,7 +377,7 @@
       safeEl.className = `kpi-value tabular ${sum.remaining >= 0 ? "positive" : "negative"}`;
       safeMeta.textContent = `${S.formatINR(Math.abs(sum.remaining))} ${sum.remaining >= 0 ? "saved" : "over limit"}`;
     } else if (sum.dailySafe < 0) {
-      safeEl.textContent = `₹0 / day`;
+      safeEl.textContent = "₹0 / day";
       safeEl.className = "kpi-value tabular negative";
       safeMeta.textContent = `Over budget by ${S.formatINR(Math.abs(sum.remaining))}`;
     } else {
@@ -319,7 +418,7 @@
     }
 
     // Charts
-    const breakdown = S.getCategoryBreakdown(ui.ym, "expense");
+    const breakdown = S.getCategoryBreakdown(ui.ym, "expense", ui.accountId);
     window.Charts.renderDonut(
       document.getElementById("overviewDonut"),
       breakdown,
@@ -334,7 +433,7 @@
       }
     );
 
-    const dailySeries = S.getDailyExpenseSeries(ui.ym);
+    const dailySeries = S.getDailyExpenseSeries(ui.ym, ui.accountId);
     const budgetPerDay = sum.hasBudget ? sum.budget / sum.totalDays : 0;
     window.Charts.renderDailyBars(
       document.getElementById("overviewDailyChart"),
@@ -342,7 +441,11 @@
       budgetPerDay
     );
 
-    // Recent transactions (latest 6 for selected month)
+    // Recent transactions
+    document.getElementById("recentSub").textContent = ui.accountId === "all"
+      ? `Latest entries for ${S.formatMonthLabel(ui.ym, true)}`
+      : `${getActiveAccountLabel()} entries for ${S.formatMonthLabel(ui.ym, true)}`;
+
     const recentHost = document.getElementById("recentTxHost");
     const sorted = [...sum.txs].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt).slice(0, 6);
     if (sorted.length === 0) {
@@ -350,7 +453,9 @@
         <div class="empty-state">
           <div class="empty-icon">${window.svgIcon("wallet", 26)}</div>
           <h3>No entries for ${esc(S.formatMonthLabel(ui.ym, true))}</h3>
-          <p>Your tracker starts completely clean. Add your first expense or income to see charts, balance, and daily safe-to-spend come alive.</p>
+          <p>${ui.accountId === "all"
+            ? "Your tracker starts completely clean. Add your first expense or income to see charts, balance, and daily safe-to-spend come alive."
+            : `No entries logged in ${esc(getActiveAccountLabel())} this month yet.`}</p>
           <div class="empty-actions">
             <button type="button" class="btn btn-primary" id="emptyAddExpBtn">
               ${window.svgIcon("plus", 16)} Add First Expense
@@ -363,7 +468,7 @@
       document.getElementById("emptyAddExpBtn").addEventListener("click", () => openAddModal("expense"));
       document.getElementById("emptySetBudgetBtn").addEventListener("click", () => setView("budget"));
     } else {
-      recentHost.innerHTML = `<div class="tx-list">${sorted.map((t) => txRowHTML(t, catMap)).join("")}</div>`;
+      recentHost.innerHTML = `<div class="tx-list">${sorted.map((t) => txRowHTML(t, catMap, accMap, methMap)).join("")}</div>`;
       bindTxActions(recentHost);
     }
   }
@@ -376,6 +481,11 @@
       `<optgroup label="Expenses">${cats.filter((c) => c.type === "expense").map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</optgroup>` +
       `<optgroup label="Income">${cats.filter((c) => c.type === "income").map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</optgroup>`;
     catSelect.value = cats.some((c) => c.id === ui.filters.category) ? ui.filters.category : "all";
+
+    const methodSelect = document.getElementById("filterMethod");
+    methodSelect.innerHTML = `<option value="all">All Methods</option>` +
+      S.PAYMENT_METHODS.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
+    methodSelect.value = ui.filters.method;
 
     const tagSelect = document.getElementById("filterTag");
     const tags = S.getAllTags();
@@ -394,6 +504,8 @@
 
   function getFilteredTransactions() {
     const catMap = S.getCategoryMap();
+    const accMap = S.getAccountMap();
+    const methMap = S.getMethodMap();
     const f = ui.filters;
     const q = f.search.trim().toLowerCase();
 
@@ -404,7 +516,8 @@
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     })();
 
-    let list = S.getState().transactions.filter((t) => {
+    const list = S.getState().transactions.filter((t) => {
+      if (ui.accountId !== "all" && t.accountId !== ui.accountId) return false;
       if (f.scope === "month" && !t.date.startsWith(ui.ym)) return false;
       if (f.scope === "last30" && (t.date < last30Cutoff || t.date > today)) return false;
       if (f.scope === "custom") {
@@ -413,10 +526,13 @@
       }
       if (f.type !== "all" && t.type !== f.type) return false;
       if (f.category !== "all" && t.categoryId !== f.category) return false;
+      if (f.method !== "all" && t.paymentMethod !== f.method) return false;
       if (f.tag !== "all" && !(t.tags || []).includes(f.tag)) return false;
       if (q) {
         const cat = catMap[t.categoryId];
-        const hay = `${t.title} ${t.note} ${cat ? cat.name : ""} ${(t.tags || []).join(" ")} ${t.amount}`.toLowerCase();
+        const acc = accMap[t.accountId];
+        const meth = methMap[t.paymentMethod];
+        const hay = `${t.title} ${t.note} ${cat ? cat.name : ""} ${acc ? acc.name : ""} ${meth ? meth.name : ""} ${(t.tags || []).join(" ")} ${t.amount}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -434,13 +550,15 @@
 
   function renderHistoryListOnly() {
     const catMap = S.getCategoryMap();
+    const accMap = S.getAccountMap();
+    const methMap = S.getMethodMap();
     const list = getFilteredTransactions();
     const sumExp = list.filter((t) => t.type === "expense").reduce((s, t) => s + t.amount, 0);
     const sumInc = list.filter((t) => t.type === "income").reduce((s, t) => s + t.amount, 0);
     const net = sumInc - sumExp;
 
     document.getElementById("filterSummary").innerHTML = `
-      <span>Showing <strong>${list.length}</strong> entr${list.length === 1 ? "y" : "ies"}</span>
+      <span>Showing <strong>${list.length}</strong> entr${list.length === 1 ? "y" : "ies"} (${esc(getActiveAccountLabel())})</span>
       <span style="color:var(--expense)">Expenses: <strong>${esc(S.formatINR(sumExp))}</strong></span>
       <span style="color:var(--accent)">Income: <strong>${esc(S.formatINR(sumInc))}</strong></span>
       <span>Net: <strong style="color:${net < 0 ? "var(--expense)" : net > 0 ? "var(--accent)" : "var(--text)"}">${esc(S.formatINR(net, { signed: true }))}</strong></span>`;
@@ -453,7 +571,7 @@
           <h3>No matching transactions</h3>
           <p>${S.getState().transactions.length === 0
             ? "You haven't added any entries yet. Tap + Add Entry to log your first expense or income."
-            : "Try changing your search query, month, or filters."}</p>
+            : "Try changing your search query, bank account, method, or filters."}</p>
           <div class="empty-actions">
             <button type="button" class="btn btn-primary btn-sm" id="histEmptyAddBtn">${window.svgIcon("plus", 15)} Add Entry</button>
           </div>
@@ -462,7 +580,6 @@
       return;
     }
 
-    // Group by date when sorted chronologically
     if (ui.filters.sort === "newest" || ui.filters.sort === "oldest") {
       const groups = [];
       let curDate = null;
@@ -492,11 +609,11 @@
               <span>${esc(S.formatDateLabel(g.date))}</span>
               <span class="tabular">${esc(dayLabel)}</span>
             </div>
-            <div class="tx-list">${g.items.map((t) => txRowHTML(t, catMap)).join("")}</div>
+            <div class="tx-list">${g.items.map((t) => txRowHTML(t, catMap, accMap, methMap)).join("")}</div>
           </div>`;
       }).join("");
     } else {
-      host.innerHTML = `<div class="tx-list">${list.map((t) => txRowHTML(t, catMap)).join("")}</div>`;
+      host.innerHTML = `<div class="tx-list">${list.map((t) => txRowHTML(t, catMap, accMap, methMap)).join("")}</div>`;
     }
 
     bindTxActions(host);
@@ -507,9 +624,214 @@
     renderHistoryListOnly();
   }
 
+  // ---- UDHAR (LEND & BORROW) ----
+  function renderUdhar() {
+    const sum = S.getUdharSummary();
+    document.getElementById("udharReceiveKpi").textContent = S.formatINR(sum.toReceive);
+    document.getElementById("udharPayKpi").textContent = S.formatINR(sum.toPay);
+    const netEl = document.getElementById("udharNetKpi");
+    netEl.textContent = S.formatINR(sum.net, { signed: true });
+    netEl.className = `kpi-value tabular ${sum.net > 0 ? "positive" : sum.net < 0 ? "negative" : ""}`;
+    document.getElementById("udharNetMeta").textContent = `${sum.pendingCount} pending · ${sum.settledCount} settled`;
+
+    const q = ui.udharFilters.search.trim().toLowerCase();
+    const today = S.todayISO();
+    const accMap = S.getAccountMap();
+    const methMap = S.getMethodMap();
+
+    const list = S.getUdharList()
+      .filter((u) => {
+        const pending = Math.max(0, u.amount - (u.settledAmount || 0));
+        const isSettled = pending <= 0.005;
+        if (ui.udharFilters.status === "pending" && isSettled) return false;
+        if (ui.udharFilters.status === "settled" && !isSettled) return false;
+        if (ui.udharFilters.kind !== "all" && u.kind !== ui.udharFilters.kind) return false;
+        if (q) {
+          const hay = `${u.person} ${u.note} ${accMap[u.accountId]?.name || ""} ${methMap[u.paymentMethod]?.name || ""}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+
+    const host = document.getElementById("udharListHost");
+    if (list.length === 0) {
+      host.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">${window.svgIcon("users", 26)}</div>
+          <h3>${S.getUdharList().length === 0 ? "No Udhar entries yet" : "No matching Udhar records"}</h3>
+          <p>Keep track of money you lent to friends or borrowed from others — separate from your monthly budget and charts.</p>
+          <div class="empty-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="udharEmptyAddBtn">
+              ${window.svgIcon("plus", 15)} Add Udhar Record
+            </button>
+          </div>
+        </div>`;
+      document.getElementById("udharEmptyAddBtn").addEventListener("click", () => openUdharModal("lent"));
+      return;
+    }
+
+    host.innerHTML = `<div class="tx-list">${list.map((u) => {
+      const pending = Math.max(0, Math.round((u.amount - (u.settledAmount || 0)) * 100) / 100);
+      const isSettled = pending <= 0.005;
+      const isOverdue = !isSettled && u.dueDate && u.dueDate < today;
+      const isLent = u.kind === "lent";
+      const meth = methMap[u.paymentMethod] || S.PAYMENT_METHODS[0];
+      const acc = accMap[u.accountId];
+      const statusBadge = isSettled
+        ? `<span class="udhar-status settled">${window.svgIcon("checkCircle", 11)} Settled</span>`
+        : isOverdue
+          ? `<span class="udhar-status overdue">${window.svgIcon("alert", 11)} Overdue</span>`
+          : `<span class="udhar-status ${isLent ? "lent" : "borrowed"}">${isLent ? "To Receive" : "To Pay"}</span>`;
+      const iconBg = isLent ? "var(--accent-soft)" : "var(--expense-soft)";
+      const iconCol = isLent ? "var(--accent)" : "var(--expense)";
+
+      return `
+        <div class="udhar-row ${isSettled ? "settled" : ""}">
+          <div class="tx-cat-icon" style="background:${iconBg};color:${iconCol};">
+            ${window.svgIcon(isLent ? "arrowDownLeft" : "arrowUpRight", 19)}
+          </div>
+          <div class="tx-info">
+            <div class="tx-title-line">
+              <span class="tx-title">${esc(u.person)}</span>
+              ${statusBadge}
+              <span class="tx-method-badge">${window.svgIcon(meth.icon, 11)} ${esc(meth.short)}</span>
+              ${acc ? `<span class="tx-acc-badge">${esc(acc.name)}</span>` : ""}
+            </div>
+            <div class="tx-meta">
+              <span>${esc(S.formatDateLabel(u.date))}</span>
+              ${u.dueDate ? `<span>· Due ${esc(S.formatDateLabel(u.dueDate))}</span>` : ""}
+              ${u.settledAmount > 0 && !isSettled ? `<span>· Paid ${esc(S.formatINR(u.settledAmount))} of ${esc(S.formatINR(u.amount))}</span>` : ""}
+              ${u.note ? `<span>· ${esc(u.note)}</span>` : ""}
+            </div>
+          </div>
+          <div class="tx-amount tabular ${isSettled ? "" : isLent ? "income" : "expense"}">
+            ${esc(S.formatINR(isSettled ? u.amount : pending))}
+          </div>
+          <div class="tx-actions">
+            ${isSettled
+              ? `<button type="button" class="btn btn-ghost btn-sm" data-udhar-reopen="${esc(u.id)}" style="padding:5px 8px;font-size:0.76rem;">Reopen</button>`
+              : `<button type="button" class="btn btn-secondary btn-sm" data-udhar-settle="${esc(u.id)}" style="padding:5px 9px;font-size:0.76rem;">Settle</button>`}
+            <button type="button" class="tx-action-btn" data-udhar-edit="${esc(u.id)}" aria-label="Edit Udhar" title="Edit">
+              ${window.svgIcon("edit", 15)}
+            </button>
+            <button type="button" class="tx-action-btn del" data-udhar-del="${esc(u.id)}" aria-label="Delete Udhar" title="Delete">
+              ${window.svgIcon("trash", 15)}
+            </button>
+          </div>
+        </div>`;
+    }).join("")}</div>`;
+
+    host.querySelectorAll("[data-udhar-settle]").forEach((b) => {
+      b.addEventListener("click", () => openUdharPayModal(b.dataset.udharSettle));
+    });
+    host.querySelectorAll("[data-udhar-reopen]").forEach((b) => {
+      b.addEventListener("click", () => {
+        S.reopenUdhar(b.dataset.udharReopen);
+        renderUdhar();
+        showToast("Marked as pending");
+      });
+    });
+    host.querySelectorAll("[data-udhar-edit]").forEach((b) => {
+      b.addEventListener("click", () => openUdharEditModal(b.dataset.udharEdit));
+    });
+    host.querySelectorAll("[data-udhar-del]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const removed = S.deleteUdhar(b.dataset.udharDel);
+        if (!removed) return;
+        renderUdhar();
+        showToast("Udhar record deleted", {
+          undoLabel: "Undo",
+          onUndo: () => {
+            S.restoreUdhar(removed);
+            renderUdhar();
+            showToast("Udhar record restored");
+          },
+        });
+      });
+    });
+  }
+
+  function renderMethodChips(hostId, selectedId, onPick) {
+    const host = document.getElementById(hostId);
+    if (!host) return;
+    host.innerHTML = S.PAYMENT_METHODS.map((m) => `
+      <button type="button" class="method-chip ${selectedId === m.id ? "selected" : ""}" data-pick-method="${esc(m.id)}">
+        <span style="color:${esc(m.color)};display:grid;place-items:center;">${window.svgIcon(m.icon, 14)}</span>
+        <span>${esc(m.short)}</span>
+      </button>`).join("");
+    host.querySelectorAll("[data-pick-method]").forEach((b) => {
+      b.addEventListener("click", () => onPick(b.dataset.pickMethod));
+    });
+  }
+
+  function setUdharModalKind(kind) {
+    ui.udharKind = kind === "borrowed" ? "borrowed" : "lent";
+    document.getElementById("udharKindLent").classList.toggle("active", ui.udharKind === "lent");
+    document.getElementById("udharKindBorrowed").classList.toggle("active", ui.udharKind === "borrowed");
+  }
+
+  function openUdharModal(defaultKind = "lent") {
+    ui.udharEditingId = null;
+    ui.udharPaymentMethod = "upi";
+    document.getElementById("udharModalTitle").textContent = "Add Udhar";
+    document.getElementById("udharSubmitBtn").textContent = "Save Udhar";
+    document.getElementById("udharDeleteBtn").classList.add("hidden");
+    document.getElementById("udharPerson").value = "";
+    document.getElementById("udharAmount").value = "";
+    document.getElementById("udharDate").value = S.todayISO();
+    document.getElementById("udharDueDate").value = "";
+    document.getElementById("udharNote").value = "";
+    document.getElementById("udharFormError").classList.add("hidden");
+    populateAccountSelect("udharAccount", getDefaultModalAccountId());
+    setUdharModalKind(defaultKind);
+    refreshUdharMethodChips();
+    document.getElementById("udharModal").showModal();
+    setTimeout(() => document.getElementById("udharPerson").focus(), 40);
+  }
+
+  function refreshUdharMethodChips() {
+    renderMethodChips("udharMethodChips", ui.udharPaymentMethod, (mid) => {
+      ui.udharPaymentMethod = mid;
+      refreshUdharMethodChips();
+    });
+  }
+
+  function openUdharEditModal(id) {
+    const rec = S.getUdharList().find((u) => u.id === id);
+    if (!rec) return;
+    ui.udharEditingId = rec.id;
+    ui.udharPaymentMethod = rec.paymentMethod || "upi";
+    document.getElementById("udharModalTitle").textContent = "Edit Udhar";
+    document.getElementById("udharSubmitBtn").textContent = "Save Changes";
+    document.getElementById("udharDeleteBtn").classList.remove("hidden");
+    document.getElementById("udharPerson").value = rec.person;
+    document.getElementById("udharAmount").value = rec.amount;
+    document.getElementById("udharDate").value = rec.date;
+    document.getElementById("udharDueDate").value = rec.dueDate || "";
+    document.getElementById("udharNote").value = rec.note || "";
+    document.getElementById("udharFormError").classList.add("hidden");
+    populateAccountSelect("udharAccount", rec.accountId);
+    setUdharModalKind(rec.kind);
+    refreshUdharMethodChips();
+    document.getElementById("udharModal").showModal();
+  }
+
+  function openUdharPayModal(id) {
+    const rec = S.getUdharList().find((u) => u.id === id);
+    if (!rec) return;
+    ui.udharPayId = rec.id;
+    const pending = Math.max(0, Math.round((rec.amount - (rec.settledAmount || 0)) * 100) / 100);
+    document.getElementById("udharPayTitle").textContent = rec.kind === "lent" ? `Receive from ${rec.person}` : `Pay ${rec.person}`;
+    document.getElementById("udharPayDesc").textContent = `Pending amount: ${S.formatINR(pending)} (out of ${S.formatINR(rec.amount)}).`;
+    document.getElementById("udharPayAmount").value = pending;
+    document.getElementById("udharPayModal").showModal();
+    setTimeout(() => document.getElementById("udharPayAmount").select(), 40);
+  }
+
   // ---- INSIGHTS ----
   function renderInsights() {
-    const ins = S.getInsights(ui.ym);
+    const ins = S.getInsights(ui.ym, ui.accountId);
     const catMap = S.getCategoryMap();
     const s = ins.summary;
 
@@ -523,9 +845,7 @@
       ? `${ins.biggest.title || (catMap[ins.biggest.categoryId]?.name || "Expense")} · ${S.formatDateLabel(ins.biggest.date)}`
       : "No expenses yet";
 
-    const momVal = ins.momDelta === null
-      ? "—"
-      : `${ins.momDelta > 0 ? "+" : ""}${Math.round(ins.momDelta)}%`;
+    const momVal = ins.momDelta === null ? "—" : `${ins.momDelta > 0 ? "+" : ""}${Math.round(ins.momDelta)}%`;
     const momDetail = ins.momDelta === null
       ? "Add last month's data to compare"
       : `${ins.momDelta > 0 ? "Higher" : "Lower"} than ${S.formatINR(ins.prevExpense)} last month`;
@@ -542,11 +862,21 @@
       ? "Log income this month to track savings rate"
       : `Saved ${S.formatINR(s.net)} out of ${S.formatINR(s.totalIncome)}`;
 
+    const topPayVal = ins.topPayment ? ins.topPayment.name : "—";
+    const topPayDetail = ins.topPayment
+      ? `${S.formatINR(ins.topPayment.amount)} (${ins.topPayment.share.toFixed(0)}% of spending)`
+      : "No expenses logged";
+
     document.getElementById("insightsCardsHost").innerHTML = `
       <article class="card insight-card">
         <div class="insight-label">${window.svgIcon("flame", 15)} Top Category</div>
         <div class="insight-value">${esc(topVal)}</div>
         <div class="insight-detail">${esc(topDetail)}</div>
+      </article>
+      <article class="card insight-card">
+        <div class="insight-label">${window.svgIcon("upi", 15)} Top Payment Method</div>
+        <div class="insight-value">${esc(topPayVal)}</div>
+        <div class="insight-detail">${esc(topPayDetail)}</div>
       </article>
       <article class="card insight-card">
         <div class="insight-label">${window.svgIcon("calendar", 15)} Average Daily Spend</div>
@@ -564,24 +894,17 @@
         <div class="insight-detail">${esc(momDetail)}</div>
       </article>
       <article class="card insight-card">
-        <div class="insight-label">${window.svgIcon("sparkles", 15)} Spending Pattern</div>
-        <div class="insight-value">${esc(wkVal)}</div>
-        <div class="insight-detail">${esc(wkDetail)}</div>
-      </article>
-      <article class="card insight-card">
         <div class="insight-label">${window.svgIcon("wallet", 15)} Savings Rate</div>
         <div class="insight-value tabular" style="color:${ins.savingsRate === null ? "var(--text)" : ins.savingsRate < 0 ? "var(--expense)" : "var(--accent)"}">${esc(saveVal)}</div>
-        <div class="insight-detail">${esc(saveDetail)}</div>
+        <div class="insight-detail">${esc(saveDetail)} · ${esc(wkVal)} (${esc(wkDetail)})</div>
       </article>
     `;
 
-    // 6-month chart
     window.Charts.renderSixMonthBars(
       document.getElementById("sixMonthChart"),
-      S.getSixMonthSeries(ui.ym)
+      S.getSixMonthSeries(ui.ym, ui.accountId)
     );
 
-    // Category Breakdown rows
     const bdHost = document.getElementById("insightsBreakdownHost");
     if (ins.breakdown.length === 0) {
       bdHost.innerHTML = `<div class="chart-empty">${window.svgIcon("tag", 26)}<p>No spending categories to break down yet.</p></div>`;
@@ -613,19 +936,52 @@
         });
       });
     }
+
+    // Payment Methods breakdown
+    const payHost = document.getElementById("insightsPaymentHost");
+    if (ins.paymentBreakdown.length === 0) {
+      payHost.innerHTML = `<div class="chart-empty">${window.svgIcon("card", 26)}<p>No payment method data for this month yet.</p></div>`;
+    } else {
+      payHost.innerHTML = `<div class="breakdown-list">${ins.paymentBreakdown.map((row) => `
+        <button type="button" class="breakdown-row" data-method-jump="${esc(row.methodId)}">
+          <span class="tx-cat-icon" style="width:36px;height:36px;background:${esc(row.color)}22;color:${esc(row.color)};">
+            ${window.svgIcon(row.icon, 17)}
+          </span>
+          <div style="min-width:0;">
+            <strong style="display:block;font-size:0.9rem;">${esc(row.name)}</strong>
+            <span style="font-size:0.76rem;color:var(--text-muted);">${row.count} txn${row.count === 1 ? "" : "s"}</span>
+          </div>
+          <div class="breakdown-bar-track">
+            <div class="breakdown-bar-fill" style="width:${Math.max(3, row.share)}%;background:${esc(row.color)};"></div>
+          </div>
+          <div class="breakdown-amt tabular">
+            <strong>${esc(S.formatINR(row.amount))}</strong>
+            <span>${row.share.toFixed(1)}%</span>
+          </div>
+        </button>`).join("")}</div>`;
+
+      payHost.querySelectorAll("[data-method-jump]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          ui.filters.type = "expense";
+          ui.filters.method = btn.dataset.methodJump;
+          ui.filters.scope = "month";
+          setView("history");
+        });
+      });
+    }
   }
 
   // ---- BUDGET ----
   function renderBudget() {
     const state = S.getState();
-    const sum = S.getMonthSummary(ui.ym);
+    const sum = S.getMonthSummary(ui.ym, ui.accountId);
     const mName = S.formatMonthLabel(ui.ym);
 
     document.getElementById("defaultBudgetInput").value = state.budget.monthlyLimit > 0 ? state.budget.monthlyLimit : "";
     document.getElementById("overrideMonthName").textContent = mName;
     document.getElementById("overrideBudgetInput").value = sum.isCustomOverride ? state.budget.overrides[ui.ym] : "";
     document.getElementById("clearOverrideBtn").classList.toggle("hidden", !sum.isCustomOverride);
-    document.getElementById("calcSub").textContent = `Live breakdown for ${mName}`;
+    document.getElementById("calcSub").textContent = `Live breakdown for ${mName} (${getActiveAccountLabel()})`;
 
     const host = document.getElementById("budgetCalcHost");
     if (!sum.hasBudget) {
@@ -694,7 +1050,53 @@
     `;
   }
 
-  // ---- SETTINGS & CATEGORIES ----
+  // ---- SETTINGS: ACCOUNTS, CATEGORIES & DATA ----
+  function renderAccountsManager() {
+    const balances = S.getAccountBalances();
+    const host = document.getElementById("accountsManageHost");
+    host.innerHTML = balances.map((a) => `
+      <div class="account-manage-row">
+        <span class="acc-dot-icon" style="background:${esc(a.color)}22;color:${esc(a.color)};">
+          ${window.svgIcon(getAccountIcon(a.type), 17)}
+        </span>
+        <div style="min-width:0;">
+          <strong style="display:block;font-size:0.9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.name)}</strong>
+          <span style="font-size:0.75rem;color:var(--text-muted);">Opening: ${esc(S.formatINR(a.openingBalance || 0))} · ${a.txCount} txn${a.txCount === 1 ? "" : "s"}</span>
+        </div>
+        <strong class="tabular" style="font-size:0.92rem;color:${a.balance < 0 ? "var(--expense)" : "var(--text)"}">${esc(S.formatINR(a.balance))}</strong>
+        <button type="button" class="tx-action-btn del" data-del-acc="${esc(a.id)}" ${balances.length <= 1 ? "disabled style='opacity:.35;cursor:not-allowed'" : ""} aria-label="Delete ${esc(a.name)}" title="Delete account">
+          ${window.svgIcon("trash", 15)}
+        </button>
+      </div>`).join("");
+
+    host.querySelectorAll("[data-del-acc]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const res = S.deleteAccount(btn.dataset.delAcc);
+        if (res.error) {
+          showToast(res.error, { kind: "error" });
+          return;
+        }
+        if (ui.accountId === btn.dataset.delAcc) ui.accountId = "all";
+        renderAccountSwitcher();
+        renderSettings();
+        showToast(res.reassigned > 0
+          ? `Account removed (${res.reassigned} entr${res.reassigned === 1 ? "y" : "ies"} moved to fallback)`
+          : "Account removed");
+      });
+    });
+
+    const cp = document.getElementById("accColorPicker");
+    cp.innerHTML = S.COLORS.slice(0, 8).map((col) => `
+      <button type="button" class="color-swatch ${ui.newAccColor === col ? "selected" : ""}"
+        style="background:${col}" data-acc-color="${col}" aria-label="Pick account color ${col}"></button>`).join("");
+    cp.querySelectorAll("[data-acc-color]").forEach((b) => {
+      b.addEventListener("click", () => {
+        ui.newAccColor = b.dataset.accColor;
+        renderAccountsManager();
+      });
+    });
+  }
+
   function renderCategoryManager() {
     document.getElementById("catTabExpense").classList.toggle("active", ui.catManagerType === "expense");
     document.getElementById("catTabIncome").classList.toggle("active", ui.catManagerType === "income");
@@ -727,7 +1129,6 @@
       });
     });
 
-    // Color swatches
     const cp = document.getElementById("catColorPicker");
     cp.innerHTML = S.COLORS.map((col) => `
       <button type="button" class="color-swatch ${ui.newCatColor === col ? "selected" : ""}"
@@ -739,7 +1140,6 @@
       });
     });
 
-    // Icon choices
     const ip = document.getElementById("catIconPicker");
     ip.innerHTML = window.CATEGORY_ICON_OPTIONS.map((ic) => `
       <button type="button" class="icon-choice ${ui.newCatIcon === ic ? "selected" : ""}"
@@ -753,16 +1153,157 @@
   }
 
   function renderSettings() {
+    renderAccountsManager();
     renderCategoryManager();
     syncThemeControls();
     const showDec = S.getState().settings.showDecimals;
     document.getElementById("prefDecimalsToggle").checked = showDec;
     document.getElementById("currencyPreview").textContent = S.formatINR(124500, { decimals: showDec });
-    const count = S.getState().transactions.length;
-    document.getElementById("dataCountSub").textContent = `${count} transaction${count === 1 ? "" : "s"} stored locally on this device`;
+    const st = S.getState();
+    document.getElementById("dataCountSub").textContent =
+      `${st.transactions.length} entries · ${st.accounts.length} accounts · ${st.udhar.length} Udhar records`;
   }
 
-  // ---- ADD / EDIT MODAL ----
+  // ---- PRINTABLE MONTHLY PDF SUMMARY ----
+  function printMonthlySummary() {
+    const sum = S.getMonthSummary(ui.ym, ui.accountId);
+    const catBd = S.getCategoryBreakdown(ui.ym, "expense", ui.accountId);
+    const payBd = S.getPaymentBreakdown(ui.ym, "expense", ui.accountId);
+    const catMap = S.getCategoryMap();
+    const accMap = S.getAccountMap();
+    const methMap = S.getMethodMap();
+    const balances = S.getAccountBalances();
+    const udharSum = S.getUdharSummary();
+    const txSorted = [...sum.txs].sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
+
+    const monthLabel = S.formatMonthLabel(ui.ym);
+    const generatedOn = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+
+    const reportEl = document.getElementById("printReport");
+    reportEl.innerHTML = `
+      <div class="pr-header">
+        <div>
+          <div class="pr-brand"><span>₹</span> My Expenses</div>
+          <div style="font-size:13px;font-weight:700;margin-top:2px;">Monthly Summary Report — ${esc(monthLabel)}</div>
+          <div style="font-size:10.5px;color:#475569;">Account Scope: ${esc(getActiveAccountLabel())}</div>
+        </div>
+        <div class="pr-meta">
+          <div>Generated on ${esc(generatedOn)}</div>
+          <div>Private Local Export · INR</div>
+        </div>
+      </div>
+
+      <div class="pr-kpi-grid">
+        <div class="pr-kpi">
+          <span>Total Income</span>
+          <strong class="pr-pos">${esc(S.formatINR(sum.totalIncome))}</strong>
+        </div>
+        <div class="pr-kpi">
+          <span>Total Expenses</span>
+          <strong class="pr-neg">${esc(S.formatINR(sum.totalExpense))}</strong>
+        </div>
+        <div class="pr-kpi">
+          <span>Net Savings</span>
+          <strong class="${sum.net < 0 ? "pr-neg" : "pr-pos"}">${esc(S.formatINR(sum.net, { signed: true }))}</strong>
+        </div>
+        <div class="pr-kpi">
+          <span>Budget Used</span>
+          <strong>${sum.hasBudget ? `${Math.round(sum.pct)}% of ${esc(S.formatINR(sum.budget))}` : "Not Set"}</strong>
+        </div>
+      </div>
+
+      <div class="pr-two-col">
+        <div class="pr-section">
+          <h3>Category Breakdown (Expenses)</h3>
+          ${catBd.length === 0 ? `<p style="color:#64748B;">No expenses recorded for this month.</p>` : `
+          <table class="pr-table">
+            <thead><tr><th>Category</th><th class="pr-right">Count</th><th class="pr-right">Share</th><th class="pr-right">Amount</th></tr></thead>
+            <tbody>
+              ${catBd.map((r) => `<tr><td>${esc(r.name)}</td><td class="pr-right">${r.count}</td><td class="pr-right">${r.share.toFixed(1)}%</td><td class="pr-right">${esc(S.formatINR(r.amount))}</td></tr>`).join("")}
+            </tbody>
+          </table>`}
+        </div>
+
+        <div class="pr-section">
+          <h3>Payment Methods (Expenses)</h3>
+          ${payBd.length === 0 ? `<p style="color:#64748B;">No payment data for this month.</p>` : `
+          <table class="pr-table">
+            <thead><tr><th>Method</th><th class="pr-right">Count</th><th class="pr-right">Share</th><th class="pr-right">Amount</th></tr></thead>
+            <tbody>
+              ${payBd.map((r) => `<tr><td>${esc(r.name)}</td><td class="pr-right">${r.count}</td><td class="pr-right">${r.share.toFixed(1)}%</td><td class="pr-right">${esc(S.formatINR(r.amount))}</td></tr>`).join("")}
+            </tbody>
+          </table>`}
+        </div>
+      </div>
+
+      <div class="pr-two-col">
+        <div class="pr-section">
+          <h3>Account Balances (Current)</h3>
+          <table class="pr-table">
+            <thead><tr><th>Account</th><th>Type</th><th class="pr-right">Balance</th></tr></thead>
+            <tbody>
+              ${balances.map((a) => `<tr><td>${esc(a.name)}</td><td>${esc(a.type.replace("_", " "))}</td><td class="pr-right">${esc(S.formatINR(a.balance))}</td></tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div class="pr-section">
+          <h3>Udhar Snapshot (Friends)</h3>
+          <table class="pr-table">
+            <tbody>
+              <tr><td>To Receive (Lent)</td><td class="pr-right pr-pos">${esc(S.formatINR(udharSum.toReceive))}</td></tr>
+              <tr><td>To Pay (Borrowed)</td><td class="pr-right pr-neg">${esc(S.formatINR(udharSum.toPay))}</td></tr>
+              <tr><td><strong>Net Udhar Position</strong></td><td class="pr-right"><strong>${esc(S.formatINR(udharSum.net, { signed: true }))}</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="pr-section pr-section-tx">
+        <h3>Transactions (${txSorted.length})</h3>
+        ${txSorted.length === 0 ? `<p style="color:#64748B;">No transactions recorded for ${esc(monthLabel)}.</p>` : `
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Description</th>
+              <th>Category</th>
+              <th>Account</th>
+              <th>Method</th>
+              <th class="pr-right">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${txSorted.map((t) => {
+              const cat = catMap[t.categoryId];
+              const acc = accMap[t.accountId];
+              const meth = methMap[t.paymentMethod];
+              return `<tr>
+                <td>${esc(t.date)}</td>
+                <td>${esc(t.title || (cat ? cat.name : ""))}</td>
+                <td>${esc(cat ? cat.name : "")}</td>
+                <td>${esc(acc ? acc.name : "")}</td>
+                <td>${esc(meth ? meth.short : "")}</td>
+                <td class="pr-right ${t.type === "income" ? "pr-pos" : "pr-neg"}">${t.type === "income" ? "+" : "-"}${esc(S.formatINR(t.amount))}</td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table>`}
+      </div>
+
+      <div class="pr-footer">
+        <span>My Expenses · Personal Finance Summary</span>
+        <span>All amounts in Indian Rupees (₹ INR)</span>
+      </div>
+    `;
+
+    // Temporarily set a helpful filename suggestion for Save as PDF
+    const prevTitle = document.title;
+    document.title = `My-Expenses-Summary-${ui.ym}`;
+    window.print();
+    setTimeout(() => { document.title = prevTitle; }, 600);
+  }
+
+  // ---- ADD / EDIT TRANSACTION MODAL ----
   function renderModalCatChips() {
     const cats = S.getCategories(ui.txType);
     if (!cats.some((c) => c.id === ui.txCategoryId)) {
@@ -782,6 +1323,13 @@
     });
   }
 
+  function refreshTxMethodChips() {
+    renderMethodChips("txMethodChips", ui.txPaymentMethod, (mid) => {
+      ui.txPaymentMethod = mid;
+      refreshTxMethodChips();
+    });
+  }
+
   function setModalType(type) {
     ui.txType = type === "income" ? "income" : "expense";
     document.getElementById("txTypeExpense").classList.toggle("active", ui.txType === "expense");
@@ -791,6 +1339,7 @@
 
   function openAddModal(defaultType = "expense") {
     ui.editingId = null;
+    ui.txPaymentMethod = "upi";
     document.getElementById("txModalTitle").textContent = defaultType === "income" ? "Add Income" : "Add Expense";
     document.getElementById("txSubmitBtn").textContent = "Save Entry";
     document.getElementById("txModalDeleteBtn").classList.add("hidden");
@@ -800,11 +1349,12 @@
     document.getElementById("txTags").value = "";
     document.getElementById("txNote").value = "";
     document.getElementById("txFormError").classList.add("hidden");
+    populateAccountSelect("txAccount", getDefaultModalAccountId());
+    refreshTxMethodChips();
     ui.txCategoryId = defaultType === "income" ? "salary" : "food";
     setModalType(defaultType);
 
-    const dlg = document.getElementById("txModal");
-    dlg.showModal();
+    document.getElementById("txModal").showModal();
     setTimeout(() => document.getElementById("txAmount").focus(), 40);
   }
 
@@ -813,6 +1363,7 @@
     if (!tx) return;
     ui.editingId = tx.id;
     ui.txCategoryId = tx.categoryId;
+    ui.txPaymentMethod = tx.paymentMethod || "upi";
     document.getElementById("txModalTitle").textContent = "Edit Entry";
     document.getElementById("txSubmitBtn").textContent = "Save Changes";
     document.getElementById("txModalDeleteBtn").classList.remove("hidden");
@@ -822,6 +1373,8 @@
     document.getElementById("txTags").value = (tx.tags || []).join(", ");
     document.getElementById("txNote").value = tx.note || "";
     document.getElementById("txFormError").classList.add("hidden");
+    populateAccountSelect("txAccount", tx.accountId);
+    refreshTxMethodChips();
     setModalType(tx.type);
 
     document.getElementById("txModal").showModal();
@@ -845,12 +1398,18 @@
     window.addEventListener("online", updateOnlineStatus);
     window.addEventListener("offline", updateOnlineStatus);
 
-    // Nav tabs (sidebar + mobile bottom + data-goto buttons)
+    // Nav tabs
     document.querySelectorAll("[data-view]").forEach((btn) => {
       btn.addEventListener("click", () => setView(btn.dataset.view));
     });
     document.querySelectorAll("[data-goto]").forEach((btn) => {
       btn.addEventListener("click", () => setView(btn.dataset.goto));
+    });
+
+    // Account Switcher
+    document.getElementById("accountSwitcher").addEventListener("change", (e) => {
+      ui.accountId = e.target.value;
+      renderCurrentView();
     });
 
     // Month switcher
@@ -866,6 +1425,12 @@
       ui.ym = S.currentMonthKey();
       renderCurrentView();
       showToast(`Jumped to ${S.formatMonthLabel(ui.ym, true)}`);
+    });
+
+    // Print PDF Summary triggers
+    ["topbarPrintBtn", "historyPdfBtn", "insightsPdfBtn", "settingsPrintPdfBtn"].forEach((id) => {
+      const btn = document.getElementById(id);
+      if (btn) btn.addEventListener("click", printMonthlySummary);
     });
 
     // Theme toggles
@@ -889,7 +1454,10 @@
 
     // Quick Add triggers
     ["sidebarAddBtn", "overviewAddBtn", "mobileFabAdd"].forEach((id) => {
-      document.getElementById(id).addEventListener("click", () => openAddModal("expense"));
+      document.getElementById(id).addEventListener("click", () => {
+        if (ui.view === "udhar" && id === "mobileFabAdd") openUdharModal("lent");
+        else openAddModal("expense");
+      });
     });
     document.getElementById("budgetStripEditBtn").addEventListener("click", () => setView("budget"));
 
@@ -914,7 +1482,7 @@
       });
     });
 
-    // Transaction Modal controls
+    // Transaction Modal
     document.getElementById("txTypeExpense").addEventListener("click", () => setModalType("expense"));
     document.getElementById("txTypeIncome").addEventListener("click", () => setModalType("income"));
     document.getElementById("txModalDeleteBtn").addEventListener("click", () => {
@@ -952,6 +1520,8 @@
         date,
         title: document.getElementById("txTitle").value,
         categoryId: ui.txCategoryId,
+        paymentMethod: ui.txPaymentMethod,
+        accountId: document.getElementById("txAccount").value,
         tags,
         note: document.getElementById("txNote").value,
       };
@@ -961,7 +1531,6 @@
         showToast("Entry updated");
       } else {
         S.addTransaction(payload);
-        // Jump to entry's month so user immediately sees it
         ui.ym = date.slice(0, 7);
         showToast(ui.txType === "income" ? "Income added" : "Expense added");
       }
@@ -980,6 +1549,10 @@
     });
     document.getElementById("filterCategory").addEventListener("change", (e) => {
       ui.filters.category = e.target.value;
+      renderHistoryListOnly();
+    });
+    document.getElementById("filterMethod").addEventListener("change", (e) => {
+      ui.filters.method = e.target.value;
       renderHistoryListOnly();
     });
     document.getElementById("filterScope").addEventListener("change", (e) => {
@@ -1004,13 +1577,99 @@
       renderHistoryListOnly();
     });
     document.getElementById("clearFiltersBtn").addEventListener("click", () => {
-      ui.filters = { search: "", type: "all", category: "all", scope: "month", tag: "all", sort: "newest", from: "", to: "" };
+      ui.filters = { search: "", type: "all", category: "all", method: "all", scope: "month", tag: "all", sort: "newest", from: "", to: "" };
       renderHistory();
     });
     document.getElementById("historyExportCsvBtn").addEventListener("click", () => {
       const scope = ui.filters.scope === "month" ? "month" : "all";
-      downloadFile(`my-expenses-${scope === "month" ? ui.ym : "all"}.csv`, S.buildCSV(scope, ui.ym), "text/csv;charset=utf-8");
+      downloadFile(`my-expenses-${scope === "month" ? ui.ym : "all"}.csv`, S.buildCSV(scope, ui.ym, ui.accountId), "text/csv;charset=utf-8");
       showToast("CSV exported");
+    });
+
+    // Udhar controls
+    document.getElementById("udharAddBtn").addEventListener("click", () => openUdharModal("lent"));
+    document.getElementById("udharKindLent").addEventListener("click", () => setUdharModalKind("lent"));
+    document.getElementById("udharKindBorrowed").addEventListener("click", () => setUdharModalKind("borrowed"));
+    document.getElementById("udharSearch").addEventListener("input", (e) => {
+      ui.udharFilters.search = e.target.value;
+      renderUdhar();
+    });
+    document.getElementById("udharKindFilter").addEventListener("change", (e) => {
+      ui.udharFilters.kind = e.target.value;
+      renderUdhar();
+    });
+    document.getElementById("udharStatusFilter").addEventListener("change", (e) => {
+      ui.udharFilters.status = e.target.value;
+      renderUdhar();
+    });
+    document.getElementById("udharExportCsvBtn").addEventListener("click", () => {
+      downloadFile(`my-expenses-udhar-${S.todayISO()}.csv`, S.buildUdharCSV(), "text/csv;charset=utf-8");
+      showToast("Udhar CSV exported");
+    });
+    document.getElementById("udharDeleteBtn").addEventListener("click", () => {
+      if (!ui.udharEditingId) return;
+      const removed = S.deleteUdhar(ui.udharEditingId);
+      document.getElementById("udharModal").close();
+      renderUdhar();
+      if (removed) {
+        showToast("Udhar record deleted", {
+          undoLabel: "Undo",
+          onUndo: () => {
+            S.restoreUdhar(removed);
+            renderUdhar();
+            showToast("Udhar record restored");
+          },
+        });
+      }
+    });
+    document.getElementById("udharForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("udharFormError");
+      const person = document.getElementById("udharPerson").value.trim();
+      const amount = Number(document.getElementById("udharAmount").value);
+      if (!person) {
+        errEl.textContent = "Please enter the person's name.";
+        errEl.classList.remove("hidden");
+        return;
+      }
+      if (!Number.isFinite(amount) || amount <= 0) {
+        errEl.textContent = "Please enter an amount greater than ₹0.";
+        errEl.classList.remove("hidden");
+        return;
+      }
+      errEl.classList.add("hidden");
+      const payload = {
+        kind: ui.udharKind,
+        person,
+        amount,
+        date: document.getElementById("udharDate").value || S.todayISO(),
+        dueDate: document.getElementById("udharDueDate").value || "",
+        accountId: document.getElementById("udharAccount").value,
+        paymentMethod: ui.udharPaymentMethod,
+        note: document.getElementById("udharNote").value,
+      };
+      if (ui.udharEditingId) {
+        S.updateUdhar(ui.udharEditingId, payload);
+        showToast("Udhar record updated");
+      } else {
+        S.addUdhar(payload);
+        showToast("Udhar record added");
+      }
+      document.getElementById("udharModal").close();
+      renderUdhar();
+    });
+    document.getElementById("udharPayForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!ui.udharPayId) return;
+      const amt = Number(document.getElementById("udharPayAmount").value);
+      if (!Number.isFinite(amt) || amt <= 0) return;
+      const updated = S.settleUdhar(ui.udharPayId, amt);
+      document.getElementById("udharPayModal").close();
+      renderUdhar();
+      if (updated) {
+        const done = updated.settledAmount >= updated.amount - 0.005;
+        showToast(done ? "Marked as settled!" : `Recorded ${S.formatINR(amt)} repayment`);
+      }
     });
 
     // Budget forms
@@ -1032,6 +1691,32 @@
       S.setMonthBudgetOverride(ui.ym, null);
       renderBudget();
       showToast("Reverted to default budget");
+    });
+
+    // New Account form
+    document.getElementById("newAccountForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("accFormError");
+      const nameInput = document.getElementById("newAccName");
+      const typeInput = document.getElementById("newAccType");
+      const openInput = document.getElementById("newAccOpening");
+      const res = S.addAccount({
+        name: nameInput.value,
+        type: typeInput.value,
+        openingBalance: openInput.value === "" ? 0 : Number(openInput.value),
+        color: ui.newAccColor,
+      });
+      if (res.error) {
+        errEl.textContent = res.error;
+        errEl.classList.remove("hidden");
+        return;
+      }
+      errEl.classList.add("hidden");
+      nameInput.value = "";
+      openInput.value = "";
+      renderAccountSwitcher();
+      renderSettings();
+      showToast(`Account "${res.account.name}" added`);
     });
 
     // Category Manager
@@ -1066,11 +1751,11 @@
 
     // Exports & Backup
     document.getElementById("exportMonthCsvBtn").addEventListener("click", () => {
-      downloadFile(`my-expenses-${ui.ym}.csv`, S.buildCSV("month", ui.ym), "text/csv;charset=utf-8");
+      downloadFile(`my-expenses-${ui.ym}.csv`, S.buildCSV("month", ui.ym, ui.accountId), "text/csv;charset=utf-8");
       showToast(`Exported ${S.formatMonthLabel(ui.ym, true)} CSV`);
     });
     document.getElementById("exportAllCsvBtn").addEventListener("click", () => {
-      downloadFile(`my-expenses-all-${S.todayISO()}.csv`, S.buildCSV("all"), "text/csv;charset=utf-8");
+      downloadFile(`my-expenses-all-${S.todayISO()}.csv`, S.buildCSV("all", null, "all"), "text/csv;charset=utf-8");
       showToast("Exported all entries as CSV");
     });
     document.getElementById("exportJsonBtn").addEventListener("click", () => {
@@ -1094,9 +1779,9 @@
         ui.importMode = "merge";
         document.getElementById("importModeMerge").classList.add("active");
         document.getElementById("importModeReplace").classList.remove("active");
-        document.getElementById("importModeHint").textContent = "Adds new entries and categories without deleting what you already have.";
+        document.getElementById("importModeHint").textContent = "Adds new entries, accounts, Udhar, and categories without deleting what you already have.";
         document.getElementById("importSummaryText").textContent =
-          `Found ${res.normalized.transactions.length} transaction(s) and ${res.normalized.categories.length} categories in this backup. How would you like to import them?`;
+          `Found ${res.normalized.transactions.length} entries, ${res.normalized.accounts.length} accounts, and ${(res.normalized.udhar || []).length} Udhar records. How would you like to import them?`;
         document.getElementById("importModal").showModal();
       };
       reader.readAsText(file);
@@ -1106,7 +1791,7 @@
       ui.importMode = "merge";
       document.getElementById("importModeMerge").classList.add("active");
       document.getElementById("importModeReplace").classList.remove("active");
-      document.getElementById("importModeHint").textContent = "Adds new entries and categories without deleting what you already have.";
+      document.getElementById("importModeHint").textContent = "Adds new entries, accounts, Udhar, and categories without deleting what you already have.";
     });
     document.getElementById("importModeReplace").addEventListener("click", () => {
       ui.importMode = "replace";
@@ -1140,6 +1825,7 @@
       S.clearAll();
       document.getElementById("clearDataModal").close();
       ui.ym = S.currentMonthKey();
+      ui.accountId = "all";
       renderCurrentView();
       showToast("All local data cleared");
     });
@@ -1173,7 +1859,6 @@
     // Initial render
     renderCurrentView();
 
-    // Handle PWA shortcut query params (?new=expense or ?new=income)
     const params = new URLSearchParams(location.search);
     const quickNew = params.get("new");
     if (quickNew === "expense" || quickNew === "income") {
