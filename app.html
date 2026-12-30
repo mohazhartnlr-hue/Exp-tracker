@@ -897,6 +897,25 @@
   <!-- Toast Stack -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
+  <!-- Live Monthly PDF Preview Modal -->
+  <dialog class="modal modal-wide" id="pdfPreviewModal" aria-labelledby="pdfPreviewTitle">
+    <div class="modal-header">
+      <h2 id="pdfPreviewTitle">Monthly PDF Preview</h2>
+      <button type="button" class="icon-btn ghost" data-close-modal="pdfPreviewModal" aria-label="Close">
+        <span data-icon="x" data-size="18"></span>
+      </button>
+    </div>
+    <div class="modal-body pdf-preview-scroll">
+      <div class="pdf-preview-sheet" id="pdfPreviewBody"></div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-ghost" data-close-modal="pdfPreviewModal">Close</button>
+      <button type="button" class="btn btn-primary" id="confirmPrintPdfBtn">
+        <span data-icon="printer" data-size="16"></span> Print / Save as PDF
+      </button>
+    </div>
+  </dialog>
+
   <!-- Hidden Printable Monthly PDF Summary (visible ONLY when printing/saving as PDF) -->
   <section class="print-report" id="printReport" aria-hidden="true"></section>
 

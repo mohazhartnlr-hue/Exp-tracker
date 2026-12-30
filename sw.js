@@ -1,5 +1,5 @@
-/* My Expenses — Offline-first Service Worker */
-const CACHE_NAME = "my-expenses-v4";
+/* My Expenses — Offline-first Service Worker (Network-First for instant GitHub Pages updates) */
+const CACHE_NAME = "my-expenses-v5";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -39,20 +39,21 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Cache-first with background refresh for local app shell assets
+  // Network-first: always gets latest GitHub Pages deploy when online,
+  // seamlessly falls back to cache when offline.
   event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((cached) => {
-      const networkFetch = fetch(req)
-        .then((res) => {
-          if (res && res.ok && res.type === "basic") {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-          }
-          return res;
-        })
-        .catch(() => cached || (req.mode === "navigate" ? caches.match("./app.html") : undefined));
-
-      return cached || networkFetch;
-    })
+    fetch(req)
+      .then((res) => {
+        if (res && res.ok && res.type === "basic") {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+        }
+        return res;
+      })
+      .catch(() =>
+        caches.match(req, { ignoreSearch: true }).then(
+          (cached) => cached || (req.mode === "navigate" ? caches.match("./app.html") : undefined)
+        )
+      )
   );
 });

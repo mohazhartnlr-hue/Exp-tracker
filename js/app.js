@@ -1179,8 +1179,7 @@
     const monthLabel = S.formatMonthLabel(ui.ym);
     const generatedOn = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
-    const reportEl = document.getElementById("printReport");
-    reportEl.innerHTML = `
+    const html = `
       <div class="pr-header">
         <div>
           <div class="pr-brand"><span>₹</span> My Expenses</div>
@@ -1296,7 +1295,21 @@
       </div>
     `;
 
-    // Temporarily set a helpful filename suggestion for Save as PDF
+    const reportEl = document.getElementById("printReport");
+    if (reportEl) reportEl.innerHTML = html;
+
+    const previewEl = document.getElementById("pdfPreviewBody");
+    const previewModal = document.getElementById("pdfPreviewModal");
+    if (previewEl && previewModal && typeof previewModal.showModal === "function") {
+      document.getElementById("pdfPreviewTitle").textContent = `Monthly PDF Preview — ${monthLabel}`;
+      previewEl.innerHTML = html;
+      previewModal.showModal();
+    } else {
+      triggerBrowserPrint();
+    }
+  }
+
+  function triggerBrowserPrint() {
     const prevTitle = document.title;
     document.title = `My-Expenses-Summary-${ui.ym}`;
     window.print();
@@ -1427,11 +1440,19 @@
       showToast(`Jumped to ${S.formatMonthLabel(ui.ym, true)}`);
     });
 
-    // Print PDF Summary triggers
+    // Print PDF Summary triggers (opens live preview modal first)
     ["topbarPrintBtn", "historyPdfBtn", "insightsPdfBtn", "settingsPrintPdfBtn"].forEach((id) => {
       const btn = document.getElementById(id);
       if (btn) btn.addEventListener("click", printMonthlySummary);
     });
+    const confirmPrintBtn = document.getElementById("confirmPrintPdfBtn");
+    if (confirmPrintBtn) {
+      confirmPrintBtn.addEventListener("click", () => {
+        const dlg = document.getElementById("pdfPreviewModal");
+        if (dlg && dlg.open) dlg.close();
+        setTimeout(triggerBrowserPrint, 80);
+      });
+    }
 
     // Theme toggles
     ["sidebarThemeBtn", "mobileThemeBtn"].forEach((id) => {
